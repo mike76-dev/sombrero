@@ -58,6 +58,32 @@ func (m *ServerMode) UnmarshalYAML(value *yaml.Node) error {
 // defaultAPIAddress is where the API listens when the config does not say.
 const defaultAPIAddress = "127.0.0.1:9999"
 
+// The abuse protection: how far back the counts look, and the limits where
+// the config says nothing.
+const (
+	ProtectionWindow         = 10 * time.Minute
+	DefaultMaxConnectionRate = 300
+	DefaultMaxLoginFailures  = 20
+)
+
+// ConnectionRate is how many connections one address may open within
+// ProtectionWindow, or a negative number where the rule is off.
+func (c Config) ConnectionRate() int {
+	if c.MaxConnectionRate == 0 {
+		return DefaultMaxConnectionRate
+	}
+	return c.MaxConnectionRate
+}
+
+// LoginFailures is how many logins from one address may fail within
+// ProtectionWindow, or a negative number where the rule is off.
+func (c Config) LoginFailures() int {
+	if c.MaxLoginFailures == 0 {
+		return DefaultMaxLoginFailures
+	}
+	return c.MaxLoginFailures
+}
+
 // APIConfig lists the API-related fields.
 type APIConfig struct {
 	// Address is the address the API and the web UI listen on. It defaults
@@ -384,6 +410,11 @@ type Config struct {
 	Debug          bool       `yaml:"debug"`
 	Mode           ServerMode `yaml:"mode"`
 	MaxConnections int        `yaml:"maxConnections"`
+
+	// MaxConnectionRate and MaxLoginFailures cap what one address may do within
+	// ProtectionWindow; unset takes the default, below zero turns the rule off.
+	MaxConnectionRate int `yaml:"maxConnectionRate,omitempty"`
+	MaxLoginFailures  int `yaml:"maxLoginFailures,omitempty"`
 
 	// Anonymous lets clients log in with no credentials at all. It is the
 	// switch every share's own AllowAnonymous hangs off: with it unset, no

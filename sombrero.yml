@@ -1,6 +1,8 @@
 debug: false
 mode: normal
 maxConnections: 30
+maxConnectionRate: 300
+maxLoginFailures: 20
 api:
   address: 127.0.0.1:9999
   password: ''

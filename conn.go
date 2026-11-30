@@ -769,13 +769,14 @@ func (c *connection) processRequest(req *smb2.Request) (smb2.GenericResponse, *s
 				authToken = &spnego.NegTokenResp{ResponseToken: ssr.SecurityBuffer()}
 			}
 
-			// Try to authenticate the user.
-			// This code doesn't distinguish between different authentication errors; perhaps it should.
+			// Try to authenticate the user. The client learns no more than that it failed;
+			// the host is charged for it unless it presented no credential at all.
 			if err := c.ntlmServer.Authenticate(authToken.ResponseToken); err != nil {
 				c.server.deregisterSession(c, ss.sessionID)
 				c.server.mu.Lock()
 				c.server.stats.PwErrors++
 				c.server.mu.Unlock()
+				c.server.loginFailed(c.remoteHost(), err)
 				resp := smb2.NewErrorResponse(ssr, smb2.STATUS_NO_SUCH_USER, 0, nil)
 				return resp, nil, nil
 			}

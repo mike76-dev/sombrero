@@ -52,6 +52,10 @@ type AccountStore interface {
 	FindWorkgroupByName(name string) (stores.Workgroup, error)
 }
 
+// ErrNoCredential is the failure of a login that presented nothing to check: an anonymous or
+// guest login on a server admitting neither. It is no password guess, and is not counted as one.
+var ErrNoCredential = errors.New("no credential presented")
+
 // resolveWorkgroup turns the domain a client sent into the UUID of the workgroup it refers to.
 // The domain is either that UUID already or the name of a named workgroup. A UUID is returned in
 // its canonical form whatever spelling it arrived in: uuid.Parse takes several, while the keys
@@ -313,6 +317,9 @@ func (s *Server) Authenticate(amsg []byte) (err error) {
 		// all. A guest account that a workgroup does hold is unaffected: it
 		// resolves below and authenticates like any other.
 		guestLogin := s.anonymous && user == stores.GuestAccount
+		if !s.anonymous && user == stores.GuestAccount && domain == "" {
+			return ErrNoCredential
+		}
 
 		// The account lookup, and every consumer of the session below it, keys the workgroup by
 		// its UUID, while a client logs in with whatever it was handed: the UUID of the
@@ -461,7 +468,7 @@ func (s *Server) Authenticate(amsg []byte) (err error) {
 	// A credential with nothing in it is the anonymous login: no user, no
 	// domain, and no response to verify.
 	if !s.anonymous {
-		return errors.New("credential is empty")
+		return ErrNoCredential
 	}
 
 	return s.anonymousSession(flags, amsg, false)
