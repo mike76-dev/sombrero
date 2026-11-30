@@ -86,6 +86,10 @@ debug: false               # indicates whether to display the session ID and key
                            # also enables or disables verbose logging
 mode: normal               # the server mode: 'normal' or 'lite' (see below)
 maxConnections: 30         # the maximum number of connections open at once from the same IP; one more gets the IP banned
+maxConnectionRate: 300     # optional: connections accepted from the same IP within 10 minutes; one more gets the IP banned.
+                           # Defaults to 300; a negative value turns the rule off
+maxLoginFailures: 20       # optional: failed logins from the same IP within 10 minutes; one more gets the IP banned.
+                           # Defaults to 20; a negative value turns the rule off
 anonymous: false           # optional: whether clients presenting no credentials at all are admitted; a share
                            # has to offer it as well (see below). If omitted, they are turned away
 api:
@@ -578,7 +582,7 @@ ssh -N -L 9999:127.0.0.1:9999 <USER>@<SERVER_NET_ADDRESS>
 ```
 Binding the API to a public interface exposes the password over plain HTTP; put a reverse proxy with TLS in front of it if you go that way, and see [Running Behind a Reverse Proxy](#running-behind-a-reverse-proxy) below.
 
-The server also has a built-in abuse protection. If 30 or more connections are detected from the same IP address within 10 minutes, this IP is permanently banned. This number of 30 can be configured in the config file (see above).
+The server also has a built-in abuse protection. A remote address is permanently banned when it holds more than `maxConnections` connections open at once, when it opens more than `maxConnectionRate` connections within 10 minutes, or when more than `maxLoginFailures` logins from it fail within 10 minutes. The first rule catches a client that floods the server, the second one that scans or reconnects in a loop, the third one that guesses passwords. Each limit is set in the config file (see above), and a negative value turns the rule off. Anonymous and guest logins refused because the server admits neither are not counted as failed logins, since many clients try one of them before asking the user for a password.
 
 Also banned are those remote hosts, which continue sending SMB1 requests after receiving the initial SMB2 response from the server.
 

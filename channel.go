@@ -272,6 +272,7 @@ func (c *connection) bindSession(ss *session, ssr smb2.SessionSetupRequest) (smb
 		c.server.mu.Lock()
 		c.server.stats.PwErrors++
 		c.server.mu.Unlock()
+		c.server.loginFailed(c.remoteHost(), err)
 		c.dropPreauthSession(sid)
 		resp := smb2.NewErrorResponse(ssr, smb2.STATUS_NO_SUCH_USER, 0, nil)
 		return resp, nil, nil

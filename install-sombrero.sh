@@ -397,6 +397,8 @@ write_config() {
 debug: false
 mode: $MODE
 maxConnections: 30
+maxConnectionRate: 300
+maxLoginFailures: 20
 api:
   address: $API_ADDRESS
   password: $(yaml_quote "$API_PASSWORD")

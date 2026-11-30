@@ -80,6 +80,8 @@ type server struct {
 	offeredSDKs sync.Map
 
 	connectionCount map[string]int
+	connections     *hostTracker
+	logins          *hostTracker
 	store           stores.Store
 	debug           bool
 	cfg             stores.Config
@@ -116,6 +118,8 @@ func newServerState(ctx context.Context, db stores.Store, cfg stores.Config) *se
 		leaseBreakTimeout:    leaseBreakTimeout,
 		watchInterval:        watchInterval,
 		connectionCount:      make(map[string]int),
+		connections:          newHostTracker(stores.ProtectionWindow),
+		logins:               newHostTracker(stores.ProtectionWindow),
 		store:                db,
 		debug:                cfg.Debug,
 		cfg:                  cfg,
@@ -164,6 +168,7 @@ func newServer(ctx context.Context, l net.Listener, db stores.Store, cfg stores.
 	go s.reapDurableOpens()
 	go s.reapConnections()
 	go s.restoreConnections()
+	go s.pruneTrackers()
 
 	return s
 }
@@ -194,6 +199,12 @@ func (s *server) acceptConnections(l net.Listener) {
 		if err != nil {
 			log.Printf("Error checking ban status for host %s: %v", host, err)
 		} else if banned {
+			conn.Close()
+			continue
+		}
+
+		// A host coming back too often is turned away as well, uncounted among the open ones.
+		if !s.connectionAccepted(host) {
 			conn.Close()
 			continue
 		}
