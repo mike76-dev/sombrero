@@ -23,6 +23,8 @@ ASSUME_YES=false
 API_PASSWORD=${SOMBRERO_API_PASSWORD:-}
 API_PASSWORD_GENERATED=false
 FIREWALL_SOURCE=""
+FIREWALL_ENABLE=false
+FIREWALL_NOTE=""
 DB_PORT=""
 DB_PASSWORD=""
 
@@ -315,19 +317,42 @@ EOF
 	return 0
 }
 
-# choose_firewall sets FIREWALL_SOURCE to what ufw should let reach port 445, or leaves it empty.
+# choose_firewall sets FIREWALL_SOURCE to what ufw should let reach port 445, or leaves it empty,
+# FIREWALL_ENABLE where ufw is to be enabled first, and FIREWALL_NOTE to what the summary says.
 choose_firewall() {
-	command -v ufw >/dev/null || return 0
-	ufw status 2>/dev/null | grep "^Status: active" >/dev/null || return 0
+	if ! command -v ufw >/dev/null; then
+		FIREWALL_NOTE="none found; port 445 is reachable from everywhere"
+		cat <<EOF
+
+No ufw firewall is installed, so port 445 is reachable from everywhere once the server
+starts. Port 445 attracts attackers when it is open to the Internet; restrict it to your
+clients in the firewall this machine uses.
+EOF
+		return 0
+	fi
+
+	local active=true
+	ufw status 2>/dev/null | grep "^Status: active" >/dev/null || active=false
 
 	local iface network="" choice default=3
 	iface=$(ip route show default | awk 'NR == 1 {print $5}')
 	[ -n "$iface" ] && network=$(ip -o -4 route show dev "$iface" scope link | awk 'NR == 1 {print $1}')
 	[ -n "$network" ] && default=1
-	cat <<EOF
+	if $active; then
+		cat <<EOF
 
 The ufw firewall is active. Clients reach the server on port 445, which attracts
 attackers when it is open to the Internet, so opening it to your local network only is safer.
+EOF
+	else
+		cat <<EOF
+
+The ufw firewall is installed but not enabled, so port 445 is reachable from everywhere
+once the server starts. Port 445 attracts attackers when it is open to the Internet. The
+firewall can be enabled now, with SSH allowed first so that this session is kept.
+EOF
+	fi
+	cat <<EOF
   1) open it to the local network${network:+ ($network)}
   2) open it to everyone
   3) leave the firewall as it is
@@ -335,11 +360,25 @@ EOF
 	while true; do
 		ask choice "Choice [$default]:" "$default"
 		case "$choice" in
-		1) [ -n "$network" ] && FIREWALL_SOURCE=$network && return ;;
-		2) FIREWALL_SOURCE=any && return ;;
-		3) return ;;
+		1) [ -n "$network" ] && FIREWALL_SOURCE=$network && break ;;
+		2) FIREWALL_SOURCE=any && break ;;
+		3) break ;;
 		esac
 	done
+
+	if [ -z "$FIREWALL_SOURCE" ]; then
+		if $active; then
+			FIREWALL_NOTE="ufw left as it is; port 445 is not opened in it"
+		else
+			FIREWALL_NOTE="ufw is not enabled; port 445 is reachable from everywhere"
+		fi
+		return 0
+	fi
+	FIREWALL_NOTE="port 445 open in ufw to ${FIREWALL_SOURCE/any/everyone}"
+	if ! $active; then
+		FIREWALL_ENABLE=true
+		FIREWALL_NOTE="ufw enabled with SSH allowed; $FIREWALL_NOTE"
+	fi
 }
 
 # online_cluster prints the version and the port of a running PostgreSQL cluster,
@@ -560,7 +599,10 @@ EOF
 	[ "$FILES" = yes ] && echo "  - enable the file API, with the web library, WebDAV, sharing links and search"
 	[ "$VERSIONING" = yes ] && echo "  - keep the previous versions of replaced files"
 	$STOP_SAMBA && echo "  - stop and disable Samba"
-	[ -n "$FIREWALL_SOURCE" ] && echo "  - open port 445 in ufw to ${FIREWALL_SOURCE/any/everyone}"
+	if [ -n "$FIREWALL_SOURCE" ]; then
+		$FIREWALL_ENABLE && echo "  - enable ufw, allowing SSH first"
+		echo "  - open port 445 in ufw to ${FIREWALL_SOURCE/any/everyone}"
+	fi
 	echo
 	confirm "Go ahead?" y || exit 1
 
@@ -585,12 +627,20 @@ EOF
 	allow_bbr
 	write_unit
 	if [ -n "$FIREWALL_SOURCE" ]; then
+		# SSH is allowed before the firewall comes up, so that the session this runs in is kept.
+		if $FIREWALL_ENABLE; then
+			ufw allow OpenSSH >/dev/null 2>&1 || ufw allow 22/tcp comment SSH >/dev/null
+		fi
 		if [ "$FIREWALL_SOURCE" = any ]; then
 			ufw allow 445/tcp comment Sombrero >/dev/null
 		else
 			ufw allow from "$FIREWALL_SOURCE" to any port 445 proto tcp comment Sombrero >/dev/null
 		fi
-		info "Opened port 445 in ufw"
+		if $FIREWALL_ENABLE; then
+			ufw --force enable >/dev/null
+			info "Enabled ufw, allowing SSH"
+		fi
+		info "Opened port 445 in ufw to ${FIREWALL_SOURCE/any/everyone}"
 	fi
 
 	step "Starting the server"
@@ -616,6 +666,7 @@ EOF
 	fi
 	cat <<EOF
   Configuration:   $CONFIG
+  Firewall:        $FIREWALL_NOTE
   Logs:            journalctl -u sombrero -f
   Service:         systemctl status|restart|stop sombrero
 
