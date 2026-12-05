@@ -163,6 +163,126 @@ $$ LANGUAGE SQL STABLE
 		CREATE INDEX idx_links_file ON links (share_name, path);
 		CREATE INDEX idx_links_account ON links (account)
 	`},
+	{name: "keep the renters of the hosted service", sql: `
+		CREATE TABLE plans (
+			key TEXT PRIMARY KEY,
+			name TEXT NOT NULL,
+			quota_bytes BIGINT NOT NULL,
+			price BIGINT NOT NULL,
+			max_members INT NOT NULL,
+			max_workgroups INT NOT NULL,
+			active BOOLEAN NOT NULL DEFAULT TRUE,
+			CONSTRAINT plans_key CHECK (key ~ '^[a-z0-9-]{1,32}$'),
+			CONSTRAINT plans_limits CHECK (quota_bytes >= 0 AND price >= 0 AND max_members >= 1 AND max_workgroups >= 1)
+		);
+		CREATE TABLE renters (
+			id SERIAL PRIMARY KEY,
+			email TEXT NOT NULL UNIQUE,
+			handle TEXT NOT NULL UNIQUE,
+			email_verified_at TIMESTAMPTZ,
+			password_hash TEXT NOT NULL DEFAULT '',
+			plan TEXT NOT NULL REFERENCES plans(key),
+			connect_key TEXT NOT NULL DEFAULT '',
+			status TEXT NOT NULL DEFAULT 'pending',
+			status_since TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+			billing_name TEXT NOT NULL DEFAULT '',
+			billing_address TEXT NOT NULL DEFAULT '',
+			country TEXT NOT NULL DEFAULT '',
+			tax_id TEXT NOT NULL DEFAULT '',
+			stripe_customer TEXT NOT NULL DEFAULT '',
+			deposit_index BIGINT UNIQUE,
+			deposit_address TEXT UNIQUE,
+			credit BIGINT NOT NULL DEFAULT 0,
+			terms_version TEXT NOT NULL DEFAULT '',
+			terms_accepted_at TIMESTAMPTZ,
+			created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+			notes TEXT NOT NULL DEFAULT '',
+			CONSTRAINT renters_handle CHECK (handle ~ '^[a-z0-9]{3,20}$'),
+			CONSTRAINT renters_status CHECK (status IN ('pending', 'awaiting_payment', 'active', 'past_due', 'restricted', 'suspended', 'closed')),
+			CONSTRAINT renters_country CHECK (country = '' OR country ~ '^[A-Z]{2}$'),
+			CONSTRAINT renters_credit CHECK (credit >= 0)
+		);
+		CREATE INDEX idx_renters_plan ON renters (plan);
+		ALTER TABLE workgroups ADD COLUMN renter INT REFERENCES renters(id);
+		CREATE INDEX idx_workgroups_renter ON workgroups (renter);
+		CREATE TABLE renter_tokens (
+			token_hash BYTEA PRIMARY KEY,
+			renter INT NOT NULL REFERENCES renters(id) ON DELETE CASCADE,
+			purpose TEXT NOT NULL,
+			expires_at TIMESTAMPTZ NOT NULL,
+			CONSTRAINT renter_tokens_purpose CHECK (purpose IN ('verify', 'reset')),
+			CONSTRAINT renter_tokens_hash_length CHECK (octet_length(token_hash) = 32)
+		);
+		CREATE INDEX idx_renter_tokens_renter ON renter_tokens (renter);
+		CREATE TABLE invoice_sequences (
+			year INT PRIMARY KEY,
+			last INT NOT NULL
+		);
+		CREATE TABLE invoices (
+			id SERIAL PRIMARY KEY,
+			number TEXT UNIQUE,
+			renter INT NOT NULL REFERENCES renters(id),
+			period_start DATE NOT NULL,
+			period_end DATE NOT NULL,
+			plan TEXT NOT NULL,
+			plan_name TEXT NOT NULL,
+			currency TEXT NOT NULL,
+			net BIGINT NOT NULL,
+			tax_rate INT NOT NULL DEFAULT 0,
+			tax BIGINT NOT NULL DEFAULT 0,
+			credit_applied BIGINT NOT NULL DEFAULT 0,
+			total BIGINT NOT NULL,
+			tax_note TEXT NOT NULL DEFAULT '',
+			status TEXT NOT NULL DEFAULT 'draft',
+			issued_at TIMESTAMPTZ,
+			due_at TIMESTAMPTZ,
+			paid_at TIMESTAMPTZ,
+			paid_via TEXT NOT NULL DEFAULT '',
+			paid_reference TEXT NOT NULL DEFAULT '',
+			pdf BYTEA,
+			created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+			CONSTRAINT invoices_period CHECK (period_end >= period_start),
+			CONSTRAINT invoices_currency CHECK (currency ~ '^[A-Z]{3}$'),
+			CONSTRAINT invoices_amounts CHECK (net >= 0 AND tax_rate >= 0 AND tax >= 0 AND credit_applied >= 0 AND total >= 0),
+			CONSTRAINT invoices_status CHECK (status IN ('draft', 'open', 'paid', 'overdue', 'void', 'refunded')),
+			CONSTRAINT invoices_paid_via CHECK (paid_via IN ('', 'stripe', 'siacoin', 'credit', 'manual'))
+		);
+		CREATE INDEX idx_invoices_renter ON invoices (renter, id);
+		CREATE INDEX idx_invoices_open ON invoices (status) WHERE status IN ('open', 'overdue');
+		CREATE TABLE quotes (
+			id SERIAL PRIMARY KEY,
+			invoice INT NOT NULL REFERENCES invoices(id) ON DELETE CASCADE,
+			hastings NUMERIC(40, 0) NOT NULL,
+			rate NUMERIC(20, 10) NOT NULL,
+			quoted_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+			valid_until TIMESTAMPTZ NOT NULL
+		);
+		CREATE INDEX idx_quotes_invoice ON quotes (invoice, id);
+		CREATE TABLE ledger (
+			output_id BYTEA PRIMARY KEY,
+			txn_id BYTEA NOT NULL,
+			renter INT NOT NULL REFERENCES renters(id),
+			value_hastings NUMERIC(40, 0) NOT NULL,
+			currency TEXT NOT NULL,
+			rate NUMERIC(20, 10) NOT NULL,
+			fiat_value BIGINT NOT NULL,
+			height BIGINT,
+			block_id BYTEA,
+			state TEXT NOT NULL DEFAULT 'pending',
+			seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+			final_at TIMESTAMPTZ,
+			invoice INT REFERENCES invoices(id),
+			quote INT REFERENCES quotes(id),
+			credit BIGINT NOT NULL DEFAULT 0,
+			CONSTRAINT ledger_currency CHECK (currency ~ '^[A-Z]{3}$'),
+			CONSTRAINT ledger_output_length CHECK (octet_length(output_id) = 32),
+			CONSTRAINT ledger_txn_length CHECK (octet_length(txn_id) = 32),
+			CONSTRAINT ledger_block_length CHECK (block_id IS NULL OR octet_length(block_id) = 32),
+			CONSTRAINT ledger_state CHECK (state IN ('pending', 'seen', 'final'))
+		);
+		CREATE INDEX idx_ledger_renter ON ledger (renter, seen_at);
+		CREATE INDEX idx_ledger_invoice ON ledger (invoice)
+	`},
 }
 
 // schemaVersion is the version of the schema that init.sql creates.

@@ -54,6 +54,8 @@ type Workgroup struct {
 	UUID       uuid.UUID   `json:"uuid"`
 	Name       string      `json:"name,omitempty"`
 	PublicDirs []PublicDir `json:"publicDirs,omitempty"`
+	// Renter is the hosted service's renter the workgroup belongs to; zero for none.
+	Renter int `json:"renter,omitempty"`
 }
 
 // FindPublicDir returns the public folder of the workgroup matching the
@@ -230,13 +232,14 @@ func restampDirectories(ctx context.Context, tx pgx.Tx, id int, dirs []PublicDir
 func (db *Database) GetWorkgroupByID(id int) (wg Workgroup, err error) {
 	err = db.txn(func(ctx context.Context, tx pgx.Tx) error {
 		const query = `
-			SELECT uuid, name
+			SELECT uuid, name, COALESCE(renter, 0)
 			FROM workgroups
 			WHERE id = $1
 		`
 		var u uuid.UUID
 		var name *string
-		err = tx.QueryRow(ctx, query, id).Scan(&u, &name)
+		var renter int
+		err = tx.QueryRow(ctx, query, id).Scan(&u, &name, &renter)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		} else if err != nil {
@@ -246,7 +249,7 @@ func (db *Database) GetWorkgroupByID(id int) (wg Workgroup, err error) {
 		if err != nil {
 			return err
 		}
-		wg = Workgroup{ID: id, UUID: u, PublicDirs: dirs}
+		wg = Workgroup{ID: id, UUID: u, PublicDirs: dirs, Renter: renter}
 		if name != nil {
 			wg.Name = *name
 		}
@@ -259,13 +262,14 @@ func (db *Database) GetWorkgroupByID(id int) (wg Workgroup, err error) {
 func (db *Database) FindWorkgroup(u uuid.UUID) (wg Workgroup, err error) {
 	err = db.txn(func(ctx context.Context, tx pgx.Tx) error {
 		const query = `
-			SELECT id, name
+			SELECT id, name, COALESCE(renter, 0)
 			FROM workgroups
 			WHERE uuid = $1
 		`
 		var id int
 		var name *string
-		err = tx.QueryRow(ctx, query, u[:]).Scan(&id, &name)
+		var renter int
+		err = tx.QueryRow(ctx, query, u[:]).Scan(&id, &name, &renter)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		} else if err != nil {
@@ -275,7 +279,7 @@ func (db *Database) FindWorkgroup(u uuid.UUID) (wg Workgroup, err error) {
 		if err != nil {
 			return err
 		}
-		wg = Workgroup{ID: id, UUID: u, PublicDirs: dirs}
+		wg = Workgroup{ID: id, UUID: u, PublicDirs: dirs, Renter: renter}
 		if name != nil {
 			wg.Name = *name
 		}
@@ -289,13 +293,13 @@ func (db *Database) FindWorkgroupByName(name string) (wg Workgroup, err error) {
 	name = NormalizeWorkgroupName(name)
 	err = db.txn(func(ctx context.Context, tx pgx.Tx) error {
 		const query = `
-			SELECT id, uuid
+			SELECT id, uuid, COALESCE(renter, 0)
 			FROM workgroups
 			WHERE name = $1
 		`
-		var id int
+		var id, renter int
 		var u uuid.UUID
-		err = tx.QueryRow(ctx, query, name).Scan(&id, &u)
+		err = tx.QueryRow(ctx, query, name).Scan(&id, &u, &renter)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		} else if err != nil {
@@ -305,33 +309,43 @@ func (db *Database) FindWorkgroupByName(name string) (wg Workgroup, err error) {
 		if err != nil {
 			return err
 		}
-		wg = Workgroup{ID: id, UUID: u, Name: name, PublicDirs: dirs}
+		wg = Workgroup{ID: id, UUID: u, Name: name, PublicDirs: dirs, Renter: renter}
 		return nil
 	})
 	return
 }
 
 // GetWorkgroups lists all workgroups.
-func (db *Database) GetWorkgroups() (wgs []Workgroup, err error) {
+func (db *Database) GetWorkgroups() ([]Workgroup, error) {
+	return db.listWorkgroups("")
+}
+
+// RenterWorkgroups lists the workgroups of the renter, oldest first.
+func (db *Database) RenterWorkgroups(renter int) ([]Workgroup, error) {
+	return db.listWorkgroups("WHERE renter = $1", renter)
+}
+
+// listWorkgroups lists the workgroups the WHERE clause selects, by ID, with their
+// public folders.
+func (db *Database) listWorkgroups(where string, args ...any) (wgs []Workgroup, err error) {
 	err = db.txn(func(ctx context.Context, tx pgx.Tx) error {
-		const query = `
-			SELECT id, uuid, name
+		query := `
+			SELECT id, uuid, name, COALESCE(renter, 0)
 			FROM workgroups
-			ORDER BY id
-		`
-		rows, err := tx.Query(ctx, query)
+		` + where + ` ORDER BY id`
+		rows, err := tx.Query(ctx, query, args...)
 		if err != nil {
 			return fmt.Errorf("failed to retrieve workgroups: %w", err)
 		}
 		defer rows.Close()
 		for rows.Next() {
-			var id int
+			var id, renter int
 			var u uuid.UUID
 			var name *string
-			if err := rows.Scan(&id, &u, &name); err != nil {
+			if err := rows.Scan(&id, &u, &name, &renter); err != nil {
 				return fmt.Errorf("failed to retrieve workgroups: %w", err)
 			}
-			wg := Workgroup{ID: id, UUID: u}
+			wg := Workgroup{ID: id, UUID: u, Renter: renter}
 			if name != nil {
 				wg.Name = *name
 			}
@@ -361,11 +375,14 @@ func (db *Database) AddWorkgroup(wg Workgroup) error {
 	}
 	return db.txn(func(ctx context.Context, tx pgx.Tx) error {
 		const query = `
-			INSERT INTO workgroups (uuid, name)
-			VALUES ($1, $2)
+			INSERT INTO workgroups (uuid, name, renter)
+			VALUES ($1, $2, $3)
 			RETURNING id
 		`
-		var name any
+		var name, renter any
+		if wg.Renter != 0 {
+			renter = wg.Renter
+		}
 		if n := NormalizeWorkgroupName(wg.Name); n != "" {
 			name = n
 
@@ -380,7 +397,7 @@ func (db *Database) AddWorkgroup(wg Workgroup) error {
 			}
 		}
 		var id int
-		if err := tx.QueryRow(ctx, query, wg.UUID[:], name).Scan(&id); err != nil {
+		if err := tx.QueryRow(ctx, query, wg.UUID[:], name, renter).Scan(&id); err != nil {
 			return fmt.Errorf("failed to add workgroup: %w", err)
 		}
 		return savePublicDirs(ctx, tx, id, wg.PublicDirs)
