@@ -476,6 +476,47 @@ func TestReadConfigVersioningSection(t *testing.T) {
 	}
 }
 
+// TestReadConfigServiceSection verifies that the service section is read, is
+// off by default, and needs the Normal mode, a share, a currency and indexd.
+func TestReadConfigServiceSection(t *testing.T) {
+	dir := t.TempDir()
+	write := func(body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, "sombrero.yml"), []byte(body), 0600); err != nil {
+			t.Fatalf("WriteFile: %v", err)
+		}
+	}
+
+	write("api:\n  password: hunter2\n")
+	cfg, err := ReadConfig(dir)
+	if err != nil || cfg.Service.Enabled {
+		t.Fatalf("want the service off by default, got %+v, %v", cfg.Service, err)
+	}
+
+	const service = "service:\n  enabled: true\n  share: shared\n  currency: EUR\n  indexdAdmin:\n    address: http://127.0.0.1:9970\n    password: secret\n"
+	write("api:\n  password: hunter2\n" + service)
+	cfg, err = ReadConfig(dir)
+	if err != nil {
+		t.Fatalf("ReadConfig: %v", err)
+	}
+	if !cfg.Service.Enabled || cfg.Service.Share != "shared" || cfg.Service.Currency != "EUR" || cfg.Service.IndexdAdmin.Address != "http://127.0.0.1:9970" || cfg.Service.IndexdAdmin.Password != "secret" {
+		t.Errorf("want the section read, got %+v", cfg.Service)
+	}
+
+	for name, body := range map[string]string{
+		"the Lite mode":  "mode: lite\napi:\n  password: hunter2\n" + service,
+		"no share":       "api:\n  password: hunter2\nservice:\n  enabled: true\n  currency: EUR\n  indexdAdmin:\n    address: http://127.0.0.1:9970\n",
+		"no currency":    "api:\n  password: hunter2\nservice:\n  enabled: true\n  share: shared\n  indexdAdmin:\n    address: http://127.0.0.1:9970\n",
+		"a bad currency": "api:\n  password: hunter2\nservice:\n  enabled: true\n  share: shared\n  currency: euro\n  indexdAdmin:\n    address: http://127.0.0.1:9970\n",
+		"no indexd":      "api:\n  password: hunter2\nservice:\n  enabled: true\n  share: shared\n  currency: EUR\n",
+	} {
+		write(body)
+		if _, err := ReadConfig(dir); err == nil {
+			t.Errorf("ReadConfig with %s: want an error, got none", name)
+		}
+	}
+}
+
 // TestReadConfigDefaultsAPIAddress verifies that a config that says nothing
 // about the API address gets localhost rather than every interface, since
 // net.Listen treats an empty address as a wildcard bind on a random port.

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -431,6 +432,27 @@ type Config struct {
 
 	Versioning VersioningConfig `yaml:"versioning,omitempty"`
 	Activity   ActivityConfig   `yaml:"activity,omitempty"`
+	Service    ServiceConfig    `yaml:"service,omitempty"`
+}
+
+// ServiceConfig turns the server into a hosted service: renters on plans, each
+// with an indexd connect key of their own, billed in Currency.
+type ServiceConfig struct {
+	Enabled   bool   `yaml:"enabled"`
+	PublicURL string `yaml:"publicURL,omitempty"`
+
+	// Share is the indexd share every renter's workgroups connect to, and
+	// Currency the ISO 4217 code prices and invoices are in.
+	Currency string `yaml:"currency"`
+	Share    string `yaml:"share"`
+
+	IndexdAdmin IndexdAdminConfig `yaml:"indexdAdmin"`
+}
+
+// IndexdAdminConfig is where the operator's indexd answers its admin API.
+type IndexdAdminConfig struct {
+	Address  string `yaml:"address"`
+	Password string `yaml:"password"`
 }
 
 // BufferAge is how long the leftover data of a share may wait: what MaxBufferAge
@@ -511,8 +533,27 @@ func ReadConfig(dir string) (cfg Config, err error) {
 		}
 	}
 
+	if cfg.Service.Enabled {
+		switch {
+		case cfg.Mode == ModeLite:
+			err = fmt.Errorf("the service needs the Normal mode: the Lite mode has no database to keep renters in")
+		case cfg.Service.Share == "":
+			err = fmt.Errorf("the service needs a share for the renters to connect to")
+		case !currencyPattern.MatchString(cfg.Service.Currency):
+			err = fmt.Errorf("the service needs a currency as a three-letter ISO 4217 code, got %q", cfg.Service.Currency)
+		case cfg.Service.IndexdAdmin.Address == "":
+			err = fmt.Errorf("the service needs the address of the indexd admin API")
+		}
+		if err != nil {
+			return
+		}
+	}
+
 	return
 }
+
+// currencyPattern is what an ISO 4217 currency code looks like.
+var currencyPattern = regexp.MustCompile(`^[A-Z]{3}$`)
 
 // SaveConfig saves the config to the specified directory.
 func SaveConfig(cfg Config, dir string) error {

@@ -316,6 +316,36 @@ func (db *Database) UpdateRenter(r Renter) error {
 	})
 }
 
+// SetRenterConnectKey records the indexd connect key the renter's workgroups connect under.
+func (db *Database) SetRenterConnectKey(id int, key string) error {
+	return db.txn(func(ctx context.Context, tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, "UPDATE renters SET connect_key = $2 WHERE id = $1", id, key)
+		if err != nil {
+			return fmt.Errorf("failed to set the renter's connect key: %w", err)
+		}
+		if tag.RowsAffected() == 0 {
+			return ErrNotFound
+		}
+		return nil
+	})
+}
+
+// RenterMemberCount counts the accounts in all of the renter's workgroups.
+func (db *Database) RenterMemberCount(id int) (n int, err error) {
+	err = db.txn(func(ctx context.Context, tx pgx.Tx) error {
+		const query = `
+			SELECT COUNT(*) FROM accounts a
+			JOIN workgroups w ON w.id = a.workgroup
+			WHERE w.renter = $1
+		`
+		if err := tx.QueryRow(ctx, query, id).Scan(&n); err != nil {
+			return fmt.Errorf("failed to count the renter's members: %w", err)
+		}
+		return nil
+	})
+	return
+}
+
 // SetRenterStatus moves the renter to the status, dating the move unless the
 // renter is there already.
 func (db *Database) SetRenterStatus(id int, status RenterStatus) error {

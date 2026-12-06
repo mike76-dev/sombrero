@@ -894,11 +894,16 @@ func (api *API) connectionKey(w http.ResponseWriter, ref ConnectionRef) (types.P
 // appMetadata is how this server names itself to an indexer, which is what its
 // app key is derived under.
 func (api *API) appMetadata() sdk.AppMetadata {
+	return AppMetadata(api.cfg.Indexd)
+}
+
+// AppMetadata is how a server with the indexd settings names itself to an indexer.
+func AppMetadata(cfg stores.IndexdConfig) sdk.AppMetadata {
 	return sdk.AppMetadata{
-		AppID:       types.HashBytes(append([]byte(api.cfg.Indexd.Name), []byte(api.cfg.Indexd.Description)...)),
-		Name:        api.cfg.Indexd.Name,
-		Description: api.cfg.Indexd.Description,
-		LogoURL:     api.cfg.Indexd.LogoURL,
-		ServiceURL:  api.cfg.Indexd.ServiceURL,
+		AppID:       types.HashBytes(append([]byte(cfg.Name), []byte(cfg.Description)...)),
+		Name:        cfg.Name,
+		Description: cfg.Description,
+		LogoURL:     cfg.LogoURL,
+		ServiceURL:  cfg.ServiceURL,
 	}
 }
