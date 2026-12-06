@@ -267,8 +267,10 @@ func main() {
 		meta := api.AppMetadata(cfg.Indexd)
 		admin := service.NewIndexd(cfg.Service.IndexdAdmin.Address, cfg.Service.IndexdAdmin.Password)
 		connector := &service.SDKConnector{Meta: meta, Seed: cfg.Indexd.SeedPhrase}
-		a.SetService(service.New(pg, admin, connector, server, cfg.Service.Share, meta.AppID))
-		log.Printf("Service: renters are connected to the share %q and billed in %s", cfg.Service.Share, cfg.Service.Currency)
+		svc := service.New(pg, admin, connector, server, cfg.Service, meta.AppID)
+		a.SetService(svc)
+		go svc.Run(ctx)
+		log.Printf("Service: renters are connected to the share %q and billed in %s", cfg.Service.Share, cfg.Service.Billing.Currency)
 	}
 	var fileAPI, dav http.Handler
 	if cfg.Files.Enabled {

@@ -285,6 +285,26 @@ func (db *Database) OpenInvoices() (invoices []Invoice, err error) {
 	return
 }
 
+// InvoicesBetween lists the invoices issued from one time up to another, oldest first.
+func (db *Database) InvoicesBetween(from, to time.Time) (invoices []Invoice, err error) {
+	err = db.txn(func(ctx context.Context, tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, "SELECT "+invoiceColumns+" WHERE issued_at >= $1 AND issued_at < $2 ORDER BY issued_at, id", from, to)
+		if err != nil {
+			return fmt.Errorf("failed to list the invoices: %w", err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			inv, err := scanInvoice(rows)
+			if err != nil {
+				return fmt.Errorf("failed to scan the invoice: %w", err)
+			}
+			invoices = append(invoices, inv)
+		}
+		return rows.Err()
+	})
+	return
+}
+
 // MarkInvoicePaid settles an open or overdue invoice by the method, with the
 // payment's reference, at the time.
 func (db *Database) MarkInvoicePaid(id int, via PaymentMethod, reference string, at time.Time) error {
@@ -511,6 +531,26 @@ func (db *Database) Output(id types.Hash256) (e LedgerEntry, err error) {
 func (db *Database) Ledger(renter int) (entries []LedgerEntry, err error) {
 	err = db.txn(func(ctx context.Context, tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, "SELECT "+ledgerColumns+" WHERE renter = $1 ORDER BY seen_at, output_id", renter)
+		if err != nil {
+			return fmt.Errorf("failed to list the ledger: %w", err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			e, err := scanLedgerEntry(rows)
+			if err != nil {
+				return fmt.Errorf("failed to scan the ledger: %w", err)
+			}
+			entries = append(entries, e)
+		}
+		return rows.Err()
+	})
+	return
+}
+
+// LedgerBetween lists the outputs first seen from one time up to another, oldest first.
+func (db *Database) LedgerBetween(from, to time.Time) (entries []LedgerEntry, err error) {
+	err = db.txn(func(ctx context.Context, tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, "SELECT "+ledgerColumns+" WHERE seen_at >= $1 AND seen_at < $2 ORDER BY seen_at, output_id", from, to)
 		if err != nil {
 			return fmt.Errorf("failed to list the ledger: %w", err)
 		}

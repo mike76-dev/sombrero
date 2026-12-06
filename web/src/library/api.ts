@@ -192,7 +192,7 @@ export interface ActivityEntry {
   id: number
   at: string
   username: string
-  action: 'upload' | 'update' | 'delete' | 'rename' | 'mkdir' | 'rmdir' | 'restore' | 'parked'
+  action: 'upload' | 'update' | 'delete' | 'rename' | 'mkdir' | 'rmdir' | 'restore' | 'parked' | 'renter'
   path: string
   target?: string
   size?: number

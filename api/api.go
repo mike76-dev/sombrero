@@ -545,6 +545,30 @@ func (api *API) buildHTTPRoutes() {
 		api.renterMemberHandlerPOST(w, req, ps)
 	})
 
+	router.POST("/renter/:id/invoice", func(w http.ResponseWriter, req *http.Request, ps httprouter.Params) {
+		api.renterInvoiceHandlerPOST(w, req, ps)
+	})
+
+	router.PUT("/renter/:id/credit", func(w http.ResponseWriter, req *http.Request, ps httprouter.Params) {
+		api.renterCreditHandlerPUT(w, req, ps)
+	})
+
+	router.GET("/invoice/:id/pdf", func(w http.ResponseWriter, req *http.Request, ps httprouter.Params) {
+		api.invoicePDFHandlerGET(w, req, ps)
+	})
+
+	router.PUT("/invoice/:id/paid", func(w http.ResponseWriter, req *http.Request, ps httprouter.Params) {
+		api.invoicePaidHandlerPUT(w, req, ps)
+	})
+
+	router.PUT("/invoice/:id/void", func(w http.ResponseWriter, req *http.Request, ps httprouter.Params) {
+		api.invoiceVoidHandlerPUT(w, req, ps)
+	})
+
+	router.GET("/billing/export", func(w http.ResponseWriter, req *http.Request, ps httprouter.Params) {
+		api.billingExportHandlerGET(w, req, ps)
+	})
+
 	router.GET("/version", func(w http.ResponseWriter, req *http.Request, ps httprouter.Params) {
 		api.versionHandlerGET(w, req, ps)
 	})
@@ -1926,7 +1950,7 @@ func (api *API) settingsHandlerGET(w http.ResponseWriter, _ *http.Request, _ htt
 		Anonymous: api.cfg.Anonymous,
 	}
 	if api.service != nil {
-		settings.Service = &ServiceSettings{Currency: api.cfg.Service.Currency, Share: api.cfg.Service.Share}
+		settings.Service = &ServiceSettings{Currency: api.cfg.Service.Billing.Currency, Share: api.cfg.Service.Share}
 	}
 	writeJSON(w, settings)
 }

@@ -273,6 +273,7 @@ input[type='search'],
 input[type='email'],
 input[type='password'],
 input[type='number'],
+input[type='month'],
 input[type='file'],
 select,
 textarea {

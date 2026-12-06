@@ -96,3 +96,45 @@ export async function request<T = void>(path: string, opts: RequestOptions = {})
   if (res.status === 204) return undefined as T
   return (await res.json()) as T
 }
+
+// requestBlob fetches a file the API serves, such as a document or an export,
+// with the password the browser cannot put on a plain link.
+export async function requestBlob(path: string, query?: Query): Promise<Blob> {
+  const settings = loadSettings()
+  let url = settings.apiBase.replace(/\/+$/, '') + path
+  if (query) {
+    const params = new URLSearchParams()
+    for (const [key, value] of Object.entries(query)) {
+      if (value !== undefined && value !== '') params.set(key, String(value))
+    }
+    const qs = params.toString()
+    if (qs) url += '?' + qs
+  }
+  let res: Response
+  try {
+    res = await fetch(url, { headers: { Authorization: 'Basic ' + btoa(':' + settings.password) } })
+  } catch {
+    throw new ApiError('cannot reach the API server — check the address in Settings', 0)
+  }
+  if (!res.ok) {
+    let message = res.statusText
+    try {
+      const parsed = await res.json()
+      if (typeof parsed === 'string' && parsed) message = parsed
+    } catch {
+      // keep the status text
+    }
+    throw new ApiError(message, res.status)
+  }
+  return res.blob()
+}
+
+// saveBlob hands the file to the browser as a download under the name.
+export function saveBlob(blob: Blob, name: string) {
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = name
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}

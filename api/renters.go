@@ -1,14 +1,18 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/julienschmidt/httprouter"
 	"github.com/mike76-dev/sombrero/client"
@@ -28,11 +32,14 @@ type Renting interface {
 	SetRenterStatus(id int, status stores.RenterStatus) error
 	RenterWorkgroups(renter int) ([]stores.Workgroup, error)
 	RenterMemberCount(id int) (int, error)
+	AddCredit(id int, amount int64) error
 	Invoices(renter int) ([]stores.Invoice, error)
+	Invoice(id int) (stores.Invoice, error)
+	InvoicePDF(id int) ([]byte, error)
 }
 
-// RenterService provisions renters at the indexer: plans as quotas, workgroups
-// and members within them. The service package implements it.
+// RenterService provisions renters at the indexer, plans as quotas and workgroups
+// and members within them, and keeps their invoices. The service package implements it.
 type RenterService interface {
 	SavePlan(ctx context.Context, plan stores.Plan) error
 	ChangePlan(ctx context.Context, r stores.Renter, plan string) (stores.Renter, error)
@@ -40,6 +47,12 @@ type RenterService interface {
 	AddMember(r stores.Renter, wg stores.Workgroup, username, password string) error
 	RemoveWorkgroup(ctx context.Context, wg stores.Workgroup) error
 	CloseRenter(ctx context.Context, r stores.Renter) error
+
+	IssueNextInvoice(ctx context.Context, r stores.Renter, now time.Time) (stores.Invoice, error)
+	PayInvoice(ctx context.Context, id int, via stores.PaymentMethod, reference string, now time.Time) (stores.Invoice, error)
+	VoidInvoice(ctx context.Context, id int, now time.Time) error
+	ExportInvoices(w io.Writer, from, to time.Time) error
+	ExportLedger(w io.Writer, from, to time.Time) error
 }
 
 // shareClients is the part of the running server that hands out the client a
@@ -114,7 +127,8 @@ func writeServiceError(w http.ResponseWriter, err error) {
 		writeError(w, err.Error(), http.StatusBadRequest)
 	case errors.Is(err, stores.ErrRenterExists), errors.Is(err, stores.ErrWorkgroupExists), errors.Is(err, stores.ErrAccountExists),
 		errors.Is(err, service.ErrWorkgroupLimit), errors.Is(err, service.ErrMemberLimit), errors.Is(err, service.ErrPlanTooSmall),
-		errors.Is(err, service.ErrShareUnavailable):
+		errors.Is(err, service.ErrShareUnavailable), errors.Is(err, service.ErrRenterClosed),
+		errors.Is(err, stores.ErrInvoiceState), errors.Is(err, stores.ErrInsufficientCredit):
 		writeError(w, err.Error(), http.StatusConflict)
 	case errors.Is(err, service.ErrNotFound):
 		writeError(w, err.Error(), http.StatusNotFound)
@@ -535,4 +549,168 @@ func (api *API) renterMemberHandlerPOST(w http.ResponseWriter, req *http.Request
 		return
 	}
 	writeSuccess(w)
+}
+
+// renterInvoiceHandlerPOST handles the POST /renter/:id/invoice calls, which issue
+// the renter's next invoice ahead of its time.
+func (api *API) renterInvoiceHandlerPOST(w http.ResponseWriter, req *http.Request, ps httprouter.Params) {
+	rs, ok := api.renting(w)
+	if !ok {
+		return
+	}
+	r, ok := api.resolveRenter(w, rs, ps.ByName("id"))
+	if !ok {
+		return
+	}
+	inv, err := api.service.IssueNextInvoice(req.Context(), r, time.Now())
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	writeJSON(w, inv)
+}
+
+// renterCreditHandlerPUT handles the PUT /renter/:id/credit calls, which add an
+// amount, negative to take some away, to the renter's credit.
+func (api *API) renterCreditHandlerPUT(w http.ResponseWriter, req *http.Request, ps httprouter.Params) {
+	rs, ok := api.renting(w)
+	if !ok {
+		return
+	}
+	r, ok := api.resolveRenter(w, rs, ps.ByName("id"))
+	if !ok {
+		return
+	}
+	var body struct {
+		Amount int64 `json:"amount"`
+	}
+	if err := json.NewDecoder(req.Body).Decode(&body); err != nil || body.Amount == 0 {
+		writeError(w, "the body names a non-zero amount", http.StatusBadRequest)
+		return
+	}
+	if err := rs.AddCredit(r.ID, body.Amount); err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	if r, err := rs.Renter(r.ID); err != nil {
+		writeServiceError(w, err)
+	} else {
+		writeJSON(w, r)
+	}
+}
+
+// resolveInvoice looks an invoice up by the ID in the path.
+func (api *API) resolveInvoice(w http.ResponseWriter, rs Renting, param string) (stores.Invoice, bool) {
+	id, err := strconv.Atoi(param)
+	if err != nil || id <= 0 {
+		writeError(w, "invalid invoice ID", http.StatusBadRequest)
+		return stores.Invoice{}, false
+	}
+	inv, err := rs.Invoice(id)
+	if errors.Is(err, stores.ErrNotFound) {
+		writeError(w, "invoice not found", http.StatusNotFound)
+		return stores.Invoice{}, false
+	} else if err != nil {
+		writeServiceError(w, err)
+		return stores.Invoice{}, false
+	}
+	return inv, true
+}
+
+// invoicePDFHandlerGET handles the GET /invoice/:id/pdf calls.
+func (api *API) invoicePDFHandlerGET(w http.ResponseWriter, req *http.Request, ps httprouter.Params) {
+	rs, ok := api.renting(w)
+	if !ok {
+		return
+	}
+	inv, ok := api.resolveInvoice(w, rs, ps.ByName("id"))
+	if !ok {
+		return
+	}
+	pdf, err := rs.InvoicePDF(inv.ID)
+	if errors.Is(err, stores.ErrNotFound) {
+		writeError(w, "the invoice has no document yet", http.StatusNotFound)
+		return
+	} else if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/pdf")
+	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", inv.Number+".pdf"))
+	http.ServeContent(w, req, inv.Number+".pdf", inv.IssuedAt, bytes.NewReader(pdf))
+}
+
+// invoicePaidHandlerPUT handles the PUT /invoice/:id/paid calls, which record a
+// payment received outside the service, with the operator's reference.
+func (api *API) invoicePaidHandlerPUT(w http.ResponseWriter, req *http.Request, ps httprouter.Params) {
+	rs, ok := api.renting(w)
+	if !ok {
+		return
+	}
+	inv, ok := api.resolveInvoice(w, rs, ps.ByName("id"))
+	if !ok {
+		return
+	}
+	var body struct {
+		Reference string `json:"reference"`
+	}
+	if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+		writeError(w, "invalid payment structure", http.StatusBadRequest)
+		return
+	}
+	inv, err := api.service.PayInvoice(req.Context(), inv.ID, stores.PaidManual, strings.TrimSpace(body.Reference), time.Now())
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	writeJSON(w, inv)
+}
+
+// invoiceVoidHandlerPUT handles the PUT /invoice/:id/void calls.
+func (api *API) invoiceVoidHandlerPUT(w http.ResponseWriter, req *http.Request, ps httprouter.Params) {
+	rs, ok := api.renting(w)
+	if !ok {
+		return
+	}
+	inv, ok := api.resolveInvoice(w, rs, ps.ByName("id"))
+	if !ok {
+		return
+	}
+	if err := api.service.VoidInvoice(req.Context(), inv.ID, time.Now()); err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	writeSuccess(w)
+}
+
+// billingExportHandlerGET handles the GET /billing/export calls: the invoices or
+// the ledger of the month, as CSV for the books.
+func (api *API) billingExportHandlerGET(w http.ResponseWriter, req *http.Request, _ httprouter.Params) {
+	if _, ok := api.renting(w); !ok {
+		return
+	}
+	from, err := time.Parse("2006-01", req.FormValue("month"))
+	if err != nil {
+		writeError(w, "month is a year and a month, such as 2026-03", http.StatusBadRequest)
+		return
+	}
+	to := from.AddDate(0, 1, 0)
+	kind := req.FormValue("kind")
+	var buf bytes.Buffer
+	switch kind {
+	case "invoices":
+		err = api.service.ExportInvoices(&buf, from, to)
+	case "ledger":
+		err = api.service.ExportLedger(&buf, from, to)
+	default:
+		writeError(w, "kind is invoices or ledger", http.StatusBadRequest)
+		return
+	}
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", kind+"-"+from.Format("2006-01")+".csv"))
+	w.Write(buf.Bytes())
 }

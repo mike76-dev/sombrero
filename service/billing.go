@@ -1,0 +1,335 @@
+package service
+
+import (
+	"context"
+	"encoding/csv"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"strconv"
+	"time"
+
+	"github.com/mike76-dev/sombrero/stores"
+)
+
+// billingInterval is how often the invoices are issued and the statuses moved.
+const billingInterval = time.Hour
+
+// ErrRenterClosed is returned when a closed renter is to be invoiced.
+var ErrRenterClosed = errors.New("the renter is closed")
+
+// Run issues the invoices that are due and moves the renters along the dunning
+// ladder, now and every interval, until the context ends.
+func (s *Service) Run(ctx context.Context) {
+	ticker := time.NewTicker(billingInterval)
+	defer ticker.Stop()
+	for {
+		if err := s.Bill(ctx, time.Now()); err != nil {
+			log.Printf("Billing: %v", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+// Bill marks the invoices past their due date overdue, moves every renter along the
+// ladder and issues the invoices whose lead time has come; it reports the first failure.
+func (s *Service) Bill(ctx context.Context, now time.Time) error {
+	if _, err := s.store.MarkInvoicesOverdue(now); err != nil {
+		return err
+	}
+	renters, err := s.store.Renters()
+	if err != nil {
+		return err
+	}
+	var first error
+	for _, r := range renters {
+		if err := s.billRenter(ctx, r, now); err != nil {
+			log.Printf("Billing: renter %s: %v", r.Handle, err)
+			if first == nil {
+				first = fmt.Errorf("renter %s: %w", r.Handle, err)
+			}
+		}
+	}
+	return first
+}
+
+// billRenter is Bill for one renter.
+func (s *Service) billRenter(ctx context.Context, r stores.Renter, now time.Time) error {
+	invoices, err := s.store.Invoices(r.ID)
+	if err != nil {
+		return err
+	}
+	r, err = s.reconcile(ctx, r, invoices, now)
+	if err != nil {
+		return err
+	}
+	if r.Status != stores.RenterActive && r.Status != stores.RenterPastDue {
+		return nil
+	}
+	start := nextPeriodStart(invoices, now)
+	if now.Before(start.Add(-s.cfg.Billing.LeadTime.Or(stores.DefaultLeadTime))) {
+		return nil
+	}
+	_, err = s.issueInvoice(ctx, r, start, now)
+	return err
+}
+
+// reconcile moves the renter to the status their overdue invoices call for and returns
+// them as they stand; one who has not paid for anything yet, or is closed, stays put.
+func (s *Service) reconcile(ctx context.Context, r stores.Renter, invoices []stores.Invoice, now time.Time) (stores.Renter, error) {
+	switch r.Status {
+	case stores.RenterActive, stores.RenterPastDue, stores.RenterRestricted, stores.RenterSuspended:
+	default:
+		return r, nil
+	}
+	var oldest time.Time
+	for _, inv := range invoices {
+		if inv.Status == stores.InvoiceOverdue && (oldest.IsZero() || inv.DueAt.Before(oldest)) {
+			oldest = inv.DueAt
+		}
+	}
+	grace := s.cfg.Billing.Grace.Or(stores.DefaultGrace)
+	restriction := s.cfg.Billing.Restriction.Or(stores.DefaultRestriction)
+	var want stores.RenterStatus
+	switch {
+	case oldest.IsZero():
+		want = stores.RenterActive
+	case now.After(oldest.Add(grace + restriction)):
+		want = stores.RenterSuspended
+	case now.After(oldest.Add(grace)):
+		want = stores.RenterRestricted
+	default:
+		want = stores.RenterPastDue
+	}
+	if want == stores.RenterSuspended && now.After(r.StatusSince.Add(s.cfg.Billing.Retention.Or(stores.DefaultRetention))) {
+		log.Printf("Billing: renter %s has been suspended past the retention period and awaits closing", r.Handle)
+	}
+	if want == r.Status {
+		return r, nil
+	}
+	return s.setStatus(ctx, r, want)
+}
+
+// setStatus moves the renter to the status and tells their workgroups' feeds.
+func (s *Service) setStatus(ctx context.Context, r stores.Renter, status stores.RenterStatus) (stores.Renter, error) {
+	if err := s.store.SetRenterStatus(r.ID, status); err != nil {
+		return r, err
+	}
+	log.Printf("Billing: renter %s is now %s", r.Handle, status)
+	wgs, err := s.store.RenterWorkgroups(r.ID)
+	if err != nil {
+		return r, err
+	}
+	for _, wg := range wgs {
+		a := stores.Activity{Share: s.cfg.Share, Workgroup: wg.UUID.String(), Action: stores.ActivityRenter, Path: string(status)}
+		if err := s.store.RecordActivity(a); err != nil {
+			log.Printf("Billing: failed to record the status of %s: %v", wg.Name, err)
+		}
+	}
+	return s.store.Renter(r.ID)
+}
+
+// nextPeriodStart is where the renter's next invoice period begins: at the end
+// of the last one invoiced, or today for a renter without one.
+func nextPeriodStart(invoices []stores.Invoice, now time.Time) time.Time {
+	var last time.Time
+	for _, inv := range invoices {
+		if inv.Status != stores.InvoiceVoid && inv.PeriodEnd.After(last) {
+			last = inv.PeriodEnd
+		}
+	}
+	if last.IsZero() {
+		y, m, d := now.UTC().Date()
+		return time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
+	}
+	return last
+}
+
+// IssueNextInvoice issues the renter's invoice for the period after the last one
+// invoiced, whatever the lead time says: the operator's call.
+func (s *Service) IssueNextInvoice(ctx context.Context, r stores.Renter, now time.Time) (stores.Invoice, error) {
+	if r.Status == stores.RenterClosed {
+		return stores.Invoice{}, ErrRenterClosed
+	}
+	invoices, err := s.store.Invoices(r.ID)
+	if err != nil {
+		return stores.Invoice{}, err
+	}
+	return s.issueInvoice(ctx, r, nextPeriodStart(invoices, now), now)
+}
+
+// issueInvoice makes the renter's invoice for the month from start: the plan's
+// price, the tax rule, the credit they hold; numbered, rendered and stored.
+func (s *Service) issueInvoice(ctx context.Context, r stores.Renter, start, now time.Time) (stores.Invoice, error) {
+	plan, err := s.store.Plan(r.Plan)
+	if err != nil {
+		return stores.Invoice{}, fmt.Errorf("the plan %q is gone: %w", r.Plan, err)
+	}
+	if r, err = s.store.Renter(r.ID); err != nil {
+		return stores.Invoice{}, err
+	}
+	rate, note := TaxRule(s.cfg.Billing.Tax).Apply(r.Country, r.TaxID)
+	inv := stores.Invoice{
+		Renter:      r.ID,
+		PeriodStart: start,
+		PeriodEnd:   start.AddDate(0, 1, 0),
+		Plan:        plan.Key,
+		PlanName:    plan.Name,
+		Currency:    s.cfg.Billing.Currency,
+		Net:         plan.Price,
+		TaxRate:     rate,
+		Tax:         taxOn(plan.Price, rate),
+		TaxNote:     note,
+	}
+	inv.CreditApplied = min(r.Credit, inv.Net+inv.Tax)
+	inv, err = s.store.CreateInvoice(inv)
+	if err != nil {
+		return stores.Invoice{}, err
+	}
+	// The renter has at least the lead time to pay, however late the invoice comes.
+	due := start
+	if soonest := now.Add(s.cfg.Billing.LeadTime.Or(stores.DefaultLeadTime)); due.Before(soonest) {
+		due = soonest
+	}
+	issued, err := s.store.IssueInvoice(inv.ID, now, due, func(inv stores.Invoice) ([]byte, error) {
+		return renderInvoice(invoiceDocument{invoice: inv, renter: r, plan: plan, cfg: s.cfg})
+	})
+	if err != nil {
+		// The draft would otherwise hold the credit it took.
+		if voidErr := s.store.VoidInvoice(inv.ID); voidErr != nil {
+			log.Printf("Billing: failed to void the draft %d: %v", inv.ID, voidErr)
+		}
+		return stores.Invoice{}, err
+	}
+	log.Printf("Billing: issued invoice %s to renter %s", issued.Number, r.Handle)
+	return issued, nil
+}
+
+// PayInvoice settles the invoice by the method with the reference, and brings
+// the renter back to active where nothing else is overdue.
+func (s *Service) PayInvoice(ctx context.Context, id int, via stores.PaymentMethod, reference string, now time.Time) (stores.Invoice, error) {
+	if err := s.store.MarkInvoicePaid(id, via, reference, now); err != nil {
+		return stores.Invoice{}, err
+	}
+	inv, err := s.store.Invoice(id)
+	if err != nil {
+		return stores.Invoice{}, err
+	}
+	return inv, s.reconcileRenter(ctx, inv.Renter, now)
+}
+
+// VoidInvoice cancels the invoice, which gives the renter back the credit it
+// took, and moves the renter as the rest of their invoices call for.
+func (s *Service) VoidInvoice(ctx context.Context, id int, now time.Time) error {
+	inv, err := s.store.Invoice(id)
+	if err != nil {
+		return err
+	}
+	if err := s.store.VoidInvoice(id); err != nil {
+		return err
+	}
+	return s.reconcileRenter(ctx, inv.Renter, now)
+}
+
+// reconcileRenter is reconcile for the renter with the ID, read afresh.
+func (s *Service) reconcileRenter(ctx context.Context, renter int, now time.Time) error {
+	r, err := s.store.Renter(renter)
+	if err != nil {
+		return err
+	}
+	invoices, err := s.store.Invoices(r.ID)
+	if err != nil {
+		return err
+	}
+	_, err = s.reconcile(ctx, r, invoices, now)
+	return err
+}
+
+// ExportInvoices writes the invoices issued from one time up to another as CSV,
+// one row per invoice, for the books.
+func (s *Service) ExportInvoices(w io.Writer, from, to time.Time) error {
+	invoices, err := s.store.InvoicesBetween(from, to)
+	if err != nil {
+		return err
+	}
+	renters, err := s.rentersByID()
+	if err != nil {
+		return err
+	}
+	cw := csv.NewWriter(w)
+	cw.Write([]string{"number", "issued", "due", "renter", "email", "country", "tax_id", "period_start", "period_end", "plan",
+		"currency", "net", "tax_rate_percent", "tax", "credit_applied", "total", "status", "paid_at", "paid_via", "paid_reference"})
+	for _, inv := range invoices {
+		r := renters[inv.Renter]
+		cw.Write([]string{inv.Number, day(inv.IssuedAt), day(inv.DueAt), r.Handle, r.Email, r.Country, r.TaxID,
+			day(inv.PeriodStart), day(inv.PeriodEnd), inv.PlanName, inv.Currency,
+			strconv.FormatInt(inv.Net, 10), strconv.FormatFloat(float64(inv.TaxRate)/100, 'f', -1, 64), strconv.FormatInt(inv.Tax, 10),
+			strconv.FormatInt(inv.CreditApplied, 10), strconv.FormatInt(inv.Total, 10), string(inv.Status),
+			day(inv.PaidAt), string(inv.PaidVia), inv.PaidReference})
+	}
+	cw.Flush()
+	return cw.Error()
+}
+
+// ExportLedger writes the outputs first seen from one time up to another as
+// CSV, one row per output, with their valuation.
+func (s *Service) ExportLedger(w io.Writer, from, to time.Time) error {
+	entries, err := s.store.LedgerBetween(from, to)
+	if err != nil {
+		return err
+	}
+	renters, err := s.rentersByID()
+	if err != nil {
+		return err
+	}
+	invoices := map[int]string{}
+	cw := csv.NewWriter(w)
+	cw.Write([]string{"output_id", "txn_id", "renter", "seen_at", "final_at", "state", "siacoin", "currency", "rate", "fiat_value", "invoice", "credit"})
+	for _, e := range entries {
+		number := ""
+		if e.Invoice != 0 {
+			if number = invoices[e.Invoice]; number == "" {
+				if inv, err := s.store.Invoice(e.Invoice); err == nil {
+					number, invoices[e.Invoice] = inv.Number, inv.Number
+				}
+			}
+		}
+		cw.Write([]string{e.OutputID.String(), e.TxnID.String(), renters[e.Renter].Handle, stamp(e.SeenAt), stamp(e.FinalAt), string(e.State),
+			e.Value.String(), e.Currency, strconv.FormatFloat(e.Rate, 'f', -1, 64), strconv.FormatInt(e.FiatValue, 10), number, strconv.FormatInt(e.Credit, 10)})
+	}
+	cw.Flush()
+	return cw.Error()
+}
+
+// rentersByID is every renter, keyed by ID.
+func (s *Service) rentersByID() (map[int]stores.Renter, error) {
+	renters, err := s.store.Renters()
+	if err != nil {
+		return nil, err
+	}
+	byID := make(map[int]stores.Renter, len(renters))
+	for _, r := range renters {
+		byID[r.ID] = r
+	}
+	return byID, nil
+}
+
+// day and stamp format a time for the books, empty for a zero one.
+func day(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return t.UTC().Format("2006-01-02")
+}
+
+func stamp(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return t.UTC().Format(time.RFC3339)
+}

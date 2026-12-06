@@ -3,6 +3,7 @@ package stores
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -253,7 +254,7 @@ func TestBackupConfig(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadConfig: %v", err)
 	}
-	if got != want {
+	if !reflect.DeepEqual(got, want) {
 		t.Errorf("want %+v, got %+v", want, got)
 	}
 	out, err := yaml.Marshal(Config{})
@@ -284,7 +285,7 @@ func TestIndexdConfigRoundTrip(t *testing.T) {
 	if err := yaml.Unmarshal(out, &got); err != nil {
 		t.Fatalf("Unmarshal(%q): %v", out, err)
 	}
-	if got != cfg {
+	if !reflect.DeepEqual(got, cfg) {
 		t.Fatalf("want %+v, got %+v", cfg, got)
 	}
 
@@ -493,22 +494,37 @@ func TestReadConfigServiceSection(t *testing.T) {
 		t.Fatalf("want the service off by default, got %+v, %v", cfg.Service, err)
 	}
 
-	const service = "service:\n  enabled: true\n  share: shared\n  currency: EUR\n  indexdAdmin:\n    address: http://127.0.0.1:9970\n    password: secret\n"
+	const indexd = "  indexdAdmin:\n    address: http://127.0.0.1:9970\n    password: secret\n"
+	const tax = "    tax:\n      home: DE\n      rates:\n        DE: 19\n      businessArea: [AT, FR]\n      businessNote: Reverse charge.\n"
+	const service = "service:\n  enabled: true\n  share: shared\n" + indexd + "  billing:\n    currency: EUR\n    grace: 72h\n" + tax
 	write("api:\n  password: hunter2\n" + service)
 	cfg, err = ReadConfig(dir)
 	if err != nil {
 		t.Fatalf("ReadConfig: %v", err)
 	}
-	if !cfg.Service.Enabled || cfg.Service.Share != "shared" || cfg.Service.Currency != "EUR" || cfg.Service.IndexdAdmin.Address != "http://127.0.0.1:9970" || cfg.Service.IndexdAdmin.Password != "secret" {
+	b := cfg.Service.Billing
+	if !cfg.Service.Enabled || cfg.Service.Share != "shared" || b.Currency != "EUR" || cfg.Service.IndexdAdmin.Address != "http://127.0.0.1:9970" || cfg.Service.IndexdAdmin.Password != "secret" {
 		t.Errorf("want the section read, got %+v", cfg.Service)
+	}
+	if b.Grace.Or(DefaultGrace) != 72*time.Hour || b.LeadTime.Or(DefaultLeadTime) != DefaultLeadTime || b.Tax.Rates["DE"] != 19 || len(b.Tax.BusinessArea) != 2 {
+		t.Errorf("want the periods and the tax rule read with defaults for the rest, got %+v", b)
+	}
+
+	exempt := "service:\n  enabled: true\n  share: shared\n" + indexd + "  billing:\n    currency: EUR\n    tax:\n      exempt: true\n      exemptNote: No tax is charged.\n"
+	write("api:\n  password: hunter2\n" + exempt)
+	if cfg, err := ReadConfig(dir); err != nil || !cfg.Service.Billing.Tax.Exempt {
+		t.Errorf("an exempt rule needs no rates, got %+v, %v", cfg.Service.Billing.Tax, err)
 	}
 
 	for name, body := range map[string]string{
 		"the Lite mode":  "mode: lite\napi:\n  password: hunter2\n" + service,
-		"no share":       "api:\n  password: hunter2\nservice:\n  enabled: true\n  currency: EUR\n  indexdAdmin:\n    address: http://127.0.0.1:9970\n",
-		"no currency":    "api:\n  password: hunter2\nservice:\n  enabled: true\n  share: shared\n  indexdAdmin:\n    address: http://127.0.0.1:9970\n",
-		"a bad currency": "api:\n  password: hunter2\nservice:\n  enabled: true\n  share: shared\n  currency: euro\n  indexdAdmin:\n    address: http://127.0.0.1:9970\n",
-		"no indexd":      "api:\n  password: hunter2\nservice:\n  enabled: true\n  share: shared\n  currency: EUR\n",
+		"no share":       "api:\n  password: hunter2\nservice:\n  enabled: true\n" + indexd + "  billing:\n    currency: EUR\n" + tax,
+		"no currency":    "api:\n  password: hunter2\nservice:\n  enabled: true\n  share: shared\n" + indexd + "  billing:\n" + tax,
+		"a bad currency": "api:\n  password: hunter2\nservice:\n  enabled: true\n  share: shared\n" + indexd + "  billing:\n    currency: euro\n" + tax,
+		"no indexd":      "api:\n  password: hunter2\nservice:\n  enabled: true\n  share: shared\n  billing:\n    currency: EUR\n" + tax,
+		"no home rate":   "api:\n  password: hunter2\nservice:\n  enabled: true\n  share: shared\n" + indexd + "  billing:\n    currency: EUR\n    tax:\n      home: DE\n      rates:\n        AT: 20\n",
+		"no tax rule":    "api:\n  password: hunter2\nservice:\n  enabled: true\n  share: shared\n" + indexd + "  billing:\n    currency: EUR\n",
+		"a bad period":   "api:\n  password: hunter2\nservice:\n  enabled: true\n  share: shared\n" + indexd + "  billing:\n    currency: EUR\n    grace: soon\n" + tax,
 	} {
 		write(body)
 		if _, err := ReadConfig(dir); err == nil {
@@ -578,7 +594,7 @@ func TestSaveConfigRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadConfig: %v", err)
 	}
-	if got != cfg {
+	if !reflect.DeepEqual(got, cfg) {
 		t.Fatalf("want %+v, got %+v", cfg, got)
 	}
 }

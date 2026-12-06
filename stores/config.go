@@ -436,23 +436,101 @@ type Config struct {
 }
 
 // ServiceConfig turns the server into a hosted service: renters on plans, each
-// with an indexd connect key of their own, billed in Currency.
+// with an indexd connect key of their own, billed as Billing says.
 type ServiceConfig struct {
 	Enabled   bool   `yaml:"enabled"`
 	PublicURL string `yaml:"publicURL,omitempty"`
 
 	// Share is the indexd share every renter's workgroups connect to, and
-	// Currency the ISO 4217 code prices and invoices are in.
-	Currency string `yaml:"currency"`
-	Share    string `yaml:"share"`
+	// TermsVersion names the terms a signup accepts, printed on the invoices.
+	Share        string `yaml:"share"`
+	TermsVersion string `yaml:"termsVersion,omitempty"`
 
 	IndexdAdmin IndexdAdminConfig `yaml:"indexdAdmin"`
+	Billing     BillingConfig     `yaml:"billing"`
 }
 
 // IndexdAdminConfig is where the operator's indexd answers its admin API.
 type IndexdAdminConfig struct {
 	Address  string `yaml:"address"`
 	Password string `yaml:"password"`
+}
+
+// The default periods of the billing cycle: an invoice is issued LeadTime before its
+// period, a renter keeps full access for Grace after it is overdue, and so on.
+const (
+	DefaultLeadTime    = 7 * 24 * time.Hour
+	DefaultGrace       = 7 * 24 * time.Hour
+	DefaultRestriction = 14 * 24 * time.Hour
+	DefaultRetention   = 60 * 24 * time.Hour
+)
+
+// BillingConfig is how renters are invoiced: the currency, the periods of the
+// dunning ladder, what the invoices say about the issuer, and the tax rule.
+type BillingConfig struct {
+	// Currency is the ISO 4217 code prices and invoices are in.
+	Currency string `yaml:"currency"`
+
+	// LeadTime is how long before a period its invoice is issued; Grace, Restriction
+	// and Retention are how long an overdue renter stays active, restricted and suspended.
+	LeadTime    Period `yaml:"leadTime,omitempty"`
+	Grace       Period `yaml:"grace,omitempty"`
+	Restriction Period `yaml:"restriction,omitempty"`
+	Retention   Period `yaml:"retention,omitempty"`
+
+	// Issuer is the operator's name, address and tax identifiers as printed on
+	// the invoices, line by line.
+	Issuer string `yaml:"issuer,omitempty"`
+
+	Tax TaxConfig `yaml:"tax"`
+}
+
+// TaxConfig is the tax rule the invoices follow; the code knows rates and notes,
+// and whoever advises the operator on tax fills them in.
+type TaxConfig struct {
+	// Exempt charges no tax on any invoice and prints ExemptNote on every one.
+	Exempt     bool   `yaml:"exempt,omitempty"`
+	ExemptNote string `yaml:"exemptNote,omitempty"`
+
+	// Home is the operator's country; Rates are percentages by country, the
+	// home rate standing in for a country without one.
+	Home  string             `yaml:"home,omitempty"`
+	Rates map[string]float64 `yaml:"rates,omitempty"`
+
+	// A business customer with a tax ID in a country of BusinessArea other than
+	// Home pays no tax and is told why by BusinessNote.
+	BusinessArea []string `yaml:"businessArea,omitempty"`
+	BusinessNote string   `yaml:"businessNote,omitempty"`
+}
+
+// Period is a positive duration in the config; unset takes a default.
+type Period time.Duration
+
+// Or is the period, or def where it is unset.
+func (p Period) Or(def time.Duration) time.Duration {
+	if p <= 0 {
+		return def
+	}
+	return time.Duration(p)
+}
+
+// MarshalYAML implements yaml.Marshaler.
+func (p Period) MarshalYAML() (any, error) {
+	return time.Duration(p).String(), nil
+}
+
+// UnmarshalYAML implements yaml.Unmarshaler.
+func (p *Period) UnmarshalYAML(value *yaml.Node) error {
+	var s string
+	if err := value.Decode(&s); err != nil {
+		return err
+	}
+	d, err := time.ParseDuration(strings.TrimSpace(s))
+	if err != nil || d <= 0 {
+		return fmt.Errorf("a period is a positive duration such as 168h, got %q", s)
+	}
+	*p = Period(d)
+	return nil
 }
 
 // BufferAge is how long the leftover data of a share may wait: what MaxBufferAge
@@ -539,10 +617,12 @@ func ReadConfig(dir string) (cfg Config, err error) {
 			err = fmt.Errorf("the service needs the Normal mode: the Lite mode has no database to keep renters in")
 		case cfg.Service.Share == "":
 			err = fmt.Errorf("the service needs a share for the renters to connect to")
-		case !currencyPattern.MatchString(cfg.Service.Currency):
-			err = fmt.Errorf("the service needs a currency as a three-letter ISO 4217 code, got %q", cfg.Service.Currency)
+		case !currencyPattern.MatchString(cfg.Service.Billing.Currency):
+			err = fmt.Errorf("the service needs a billing currency as a three-letter ISO 4217 code, got %q", cfg.Service.Billing.Currency)
 		case cfg.Service.IndexdAdmin.Address == "":
 			err = fmt.Errorf("the service needs the address of the indexd admin API")
+		default:
+			err = cfg.Service.Billing.Tax.check()
 		}
 		if err != nil {
 			return
@@ -552,8 +632,36 @@ func ReadConfig(dir string) (cfg Config, err error) {
 	return
 }
 
-// currencyPattern is what an ISO 4217 currency code looks like.
-var currencyPattern = regexp.MustCompile(`^[A-Z]{3}$`)
+// check refuses a tax rule that cannot say what to charge.
+func (t TaxConfig) check() error {
+	if t.Exempt {
+		return nil
+	}
+	if !countryCodePattern.MatchString(t.Home) {
+		return fmt.Errorf("the tax rule needs the operator's country as a two-letter code in home, got %q", t.Home)
+	}
+	if _, ok := t.Rates[t.Home]; !ok {
+		return fmt.Errorf("the tax rule needs a rate for the home country %s", t.Home)
+	}
+	for country, rate := range t.Rates {
+		if !countryCodePattern.MatchString(country) || rate < 0 || rate >= 100 {
+			return fmt.Errorf("tax rates are percentages by two-letter country code, got %q: %v", country, rate)
+		}
+	}
+	for _, country := range t.BusinessArea {
+		if !countryCodePattern.MatchString(country) {
+			return fmt.Errorf("the business area is a list of two-letter country codes, got %q", country)
+		}
+	}
+	return nil
+}
+
+// currencyPattern is what an ISO 4217 currency code looks like, and
+// countryCodePattern an ISO 3166-1 country code.
+var (
+	currencyPattern    = regexp.MustCompile(`^[A-Z]{3}$`)
+	countryCodePattern = regexp.MustCompile(`^[A-Z]{2}$`)
+)
 
 // SaveConfig saves the config to the specified directory.
 func SaveConfig(cfg Config, dir string) error {

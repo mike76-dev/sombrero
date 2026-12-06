@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"regexp"
 	"strings"
@@ -124,8 +125,52 @@ func (rs *rentingStore) RenterWorkgroups(renter int) (wgs []stores.Workgroup, _ 
 
 func (rs *rentingStore) RenterMemberCount(id int) (int, error) { return rs.members[id], nil }
 
+func (rs *rentingStore) AddCredit(id int, amount int64) error {
+	r, ok := rs.renters[id]
+	if !ok {
+		return stores.ErrNotFound
+	}
+	if r.Credit+amount < 0 {
+		return stores.ErrInsufficientCredit
+	}
+	r.Credit += amount
+	rs.renters[id] = r
+	return nil
+}
+
 func (rs *rentingStore) Invoices(renter int) ([]stores.Invoice, error) {
 	return rs.invoices[renter], nil
+}
+
+func (rs *rentingStore) Invoice(id int) (stores.Invoice, error) {
+	for _, invs := range rs.invoices {
+		for _, inv := range invs {
+			if inv.ID == id {
+				return inv, nil
+			}
+		}
+	}
+	return stores.Invoice{}, stores.ErrNotFound
+}
+
+func (rs *rentingStore) InvoicePDF(id int) ([]byte, error) {
+	inv, err := rs.Invoice(id)
+	if err != nil || inv.Number == "" {
+		return nil, stores.ErrNotFound
+	}
+	return []byte("%PDF-1.4 " + inv.Number), nil
+}
+
+// setInvoice replaces the invoice with the same ID under its renter.
+func (rs *rentingStore) setInvoice(inv stores.Invoice) {
+	invs := rs.invoices[inv.Renter]
+	for i := range invs {
+		if invs[i].ID == inv.ID {
+			invs[i] = inv
+			return
+		}
+	}
+	rs.invoices[inv.Renter] = append(invs, inv)
 }
 
 // fakeService records what the API asks of the service and answers from the store.
@@ -189,11 +234,57 @@ func (f *fakeService) CloseRenter(_ context.Context, r stores.Renter) error {
 	return f.rs.SetRenterStatus(r.ID, stores.RenterClosed)
 }
 
+func (f *fakeService) IssueNextInvoice(_ context.Context, r stores.Renter, now time.Time) (stores.Invoice, error) {
+	if r.Status == stores.RenterClosed {
+		return stores.Invoice{}, service.ErrRenterClosed
+	}
+	n := len(f.rs.invoices[r.ID]) + 1
+	inv := stores.Invoice{ID: r.ID*100 + n, Number: stores.InvoiceNumber(now.Year(), n), Renter: r.ID, Currency: "EUR", Net: 900, Total: 900, Status: stores.InvoiceOpen, IssuedAt: now, DueAt: now}
+	f.rs.setInvoice(inv)
+	return inv, nil
+}
+
+func (f *fakeService) PayInvoice(_ context.Context, id int, via stores.PaymentMethod, reference string, now time.Time) (stores.Invoice, error) {
+	inv, err := f.rs.Invoice(id)
+	if err != nil {
+		return inv, err
+	}
+	if inv.Status != stores.InvoiceOpen && inv.Status != stores.InvoiceOverdue {
+		return inv, stores.ErrInvoiceState
+	}
+	inv.Status, inv.PaidVia, inv.PaidReference, inv.PaidAt = stores.InvoicePaid, via, reference, now
+	f.rs.setInvoice(inv)
+	return inv, nil
+}
+
+func (f *fakeService) VoidInvoice(_ context.Context, id int, _ time.Time) error {
+	inv, err := f.rs.Invoice(id)
+	if err != nil {
+		return err
+	}
+	if inv.Status == stores.InvoicePaid {
+		return stores.ErrInvoiceState
+	}
+	inv.Status = stores.InvoiceVoid
+	f.rs.setInvoice(inv)
+	return nil
+}
+
+func (f *fakeService) ExportInvoices(w io.Writer, from, to time.Time) error {
+	_, err := fmt.Fprintf(w, "number\ninvoices %s %s\n", from.Format("2006-01-02"), to.Format("2006-01-02"))
+	return err
+}
+
+func (f *fakeService) ExportLedger(w io.Writer, from, to time.Time) error {
+	_, err := fmt.Fprintf(w, "output_id\nledger %s %s\n", from.Format("2006-01-02"), to.Format("2006-01-02"))
+	return err
+}
+
 // newServiceAPI is an API on a renting store with the service set.
 func newServiceAPI() (*API, *rentingStore, *fakeService) {
 	rs := newRentingStore()
 	svc := &fakeService{rs: rs}
-	cfg := stores.Config{Mode: stores.ModeNormal, Service: stores.ServiceConfig{Enabled: true, Currency: "EUR", Share: "shared"}}
+	cfg := stores.Config{Mode: stores.ModeNormal, Service: stores.ServiceConfig{Enabled: true, Share: "shared", Billing: stores.BillingConfig{Currency: "EUR"}}}
 	api := NewAPI(context.Background(), rs, nil, cfg, testVersion)
 	api.SetService(svc)
 	return api, rs, svc
@@ -422,5 +513,78 @@ func TestRenterWorkgroups(t *testing.T) {
 	checkStatus(t, doRequest(api, "DELETE", "/workgroup/"+plain.UUID.String(), nil), http.StatusNoContent)
 	if len(removed) != 1 || removed[0] != "own" || len(svc.removed) != 1 {
 		t.Errorf("want the operator's own workgroup removed by the store, got %v by the store, %v by the service", removed, svc.removed)
+	}
+}
+
+// TestInvoices verifies issuing, the document, a manual payment, a void and the
+// credit adjustment through the API, with the refusals mapped.
+func TestInvoices(t *testing.T) {
+	api, rs, _ := newServiceAPI()
+	rs.renters[1] = stores.Renter{ID: 1, Email: "a@example.com", Handle: "acme", Plan: "small", Status: stores.RenterActive}
+
+	w := doRequest(api, "POST", "/renter/1/invoice", nil)
+	checkStatus(t, w, http.StatusOK)
+	inv := decodeJSON[stores.Invoice](t, w)
+	if inv.Number == "" || inv.Status != stores.InvoiceOpen {
+		t.Fatalf("want an open numbered invoice, got %+v", inv)
+	}
+	path := fmt.Sprintf("/invoice/%d", inv.ID)
+
+	w = doRequest(api, "GET", path+"/pdf", nil)
+	checkStatus(t, w, http.StatusOK)
+	if ct := w.Header().Get("Content-Type"); ct != "application/pdf" || !strings.HasPrefix(w.Body.String(), "%PDF-") || !strings.Contains(w.Header().Get("Content-Disposition"), inv.Number+".pdf") {
+		t.Errorf("want the PDF as an attachment, got %q, %q", ct, w.Header().Get("Content-Disposition"))
+	}
+	checkStatus(t, doRequest(api, "GET", "/invoice/999/pdf", nil), http.StatusNotFound)
+	checkStatus(t, doRequest(api, "GET", "/invoice/x/pdf", nil), http.StatusBadRequest)
+
+	w = doRequest(api, "PUT", path+"/paid", map[string]string{"reference": " bank transfer 42 "})
+	checkStatus(t, w, http.StatusOK)
+	if paid := decodeJSON[stores.Invoice](t, w); paid.Status != stores.InvoicePaid || paid.PaidVia != stores.PaidManual || paid.PaidReference != "bank transfer 42" {
+		t.Errorf("want the invoice paid by hand with the trimmed reference, got %+v", paid)
+	}
+	checkStatus(t, doRequest(api, "PUT", path+"/paid", map[string]string{}), http.StatusConflict)
+	checkStatus(t, doRequest(api, "PUT", path+"/void", nil), http.StatusConflict)
+
+	w = doRequest(api, "POST", "/renter/1/invoice", nil)
+	checkStatus(t, w, http.StatusOK)
+	second := decodeJSON[stores.Invoice](t, w)
+	checkStatus(t, doRequest(api, "PUT", fmt.Sprintf("/invoice/%d/void", second.ID), nil), http.StatusNoContent)
+	if voided, _ := rs.Invoice(second.ID); voided.Status != stores.InvoiceVoid {
+		t.Errorf("want the second invoice void, got %+v", voided)
+	}
+
+	rs.renters[2] = stores.Renter{ID: 2, Email: "b@example.com", Handle: "gone", Plan: "small", Status: stores.RenterClosed}
+	checkStatus(t, doRequest(api, "POST", "/renter/2/invoice", nil), http.StatusConflict)
+
+	w = doRequest(api, "PUT", "/renter/1/credit", map[string]int64{"amount": 500})
+	checkStatus(t, w, http.StatusOK)
+	if r := decodeJSON[stores.Renter](t, w); r.Credit != 500 {
+		t.Errorf("want 500 credit, got %+v", r)
+	}
+	checkStatus(t, doRequest(api, "PUT", "/renter/1/credit", map[string]int64{"amount": -600}), http.StatusConflict)
+	checkStatus(t, doRequest(api, "PUT", "/renter/1/credit", map[string]int64{"amount": 0}), http.StatusBadRequest)
+	checkStatus(t, doRequest(api, "PUT", "/renter/1/credit", map[string]int64{"amount": -500}), http.StatusOK)
+}
+
+// TestBillingExport verifies the CSV export of a month and its checks.
+func TestBillingExport(t *testing.T) {
+	api, _, _ := newServiceAPI()
+	for _, c := range []struct {
+		query string
+		code  int
+		body  string
+	}{
+		{"month=2026-03&kind=invoices", http.StatusOK, "invoices 2026-03-01 2026-04-01"},
+		{"month=2026-12&kind=ledger", http.StatusOK, "ledger 2026-12-01 2027-01-01"},
+		{"month=March&kind=invoices", http.StatusBadRequest, ""},
+		{"month=2026-03&kind=everything", http.StatusBadRequest, ""},
+		{"kind=invoices", http.StatusBadRequest, ""},
+	} {
+		w := doRequest(api, "GET", "/billing/export?"+c.query, nil)
+		checkStatus(t, w, c.code)
+		if c.body != "" && (!strings.Contains(w.Body.String(), c.body) || !strings.HasPrefix(w.Header().Get("Content-Type"), "text/csv")) {
+			t.Errorf("%s: want a CSV holding %q, got %q, %q", c.query, c.body, w.Header().Get("Content-Type"), w.Body.String())
+		}
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/mike76-dev/sombrero/stores"
 	proto "go.sia.tech/core/rhp/v4"
@@ -121,6 +122,24 @@ func (c *fakeConnector) Connect(_ context.Context, serverName string, preAuthori
 	return appKey, nil, nil
 }
 
+// testConfig is a service on the share, billed in euro under a tax rule with a
+// home rate, a business area and short periods.
+func testConfig(share string) stores.ServiceConfig {
+	return stores.ServiceConfig{
+		Enabled: true, Share: share, PublicURL: "https://storage.example", TermsVersion: "2027-01",
+		Billing: stores.BillingConfig{
+			Currency: "EUR",
+			LeadTime: stores.Period(7 * 24 * time.Hour), Grace: stores.Period(7 * 24 * time.Hour),
+			Restriction: stores.Period(14 * 24 * time.Hour), Retention: stores.Period(60 * 24 * time.Hour),
+			Issuer: "Example Storage\n1 Main Street\nTax number 12/345/67890",
+			Tax: stores.TaxConfig{
+				Home: "DE", Rates: map[string]float64{"DE": 19, "AT": 20},
+				BusinessArea: []string{"AT", "FR", "NL"}, BusinessNote: "Reverse charge: the recipient accounts for the tax.",
+			},
+		},
+	}
+}
+
 // newService sets up a store with an indexd share, a plan and a renter on it.
 func newService(t *testing.T) (*Service, *stores.Database, *fakeAdmin, *fakeConnector, stores.Renter) {
 	t.Helper()
@@ -143,7 +162,7 @@ func newService(t *testing.T) (*Service, *stores.Database, *fakeAdmin, *fakeConn
 	}
 	admin, conn := newFakeAdmin(), &fakeConnector{}
 	appID := types.HashBytes([]byte("sombrero"))
-	s := New(db, admin, conn, nil, "shared", appID)
+	s := New(db, admin, conn, nil, testConfig("shared"), appID)
 	for _, key := range []string{"small", "team"} {
 		p, _ := db.Plan(key)
 		if err := s.SyncPlan(context.Background(), p); err != nil {
@@ -280,7 +299,7 @@ func TestCreateWorkgroupUndo(t *testing.T) {
 		t.Errorf("CreateWorkgroup after the indexer is back: %v", err)
 	}
 
-	other := New(db, newFakeAdmin(), conn, nil, "missing", s.appID)
+	other := New(db, newFakeAdmin(), conn, nil, testConfig("missing"), s.appID)
 	if _, err := other.CreateWorkgroup(ctx, renter, "x", "alice", "pw12345"); !errors.Is(err, ErrShareUnavailable) {
 		t.Errorf("a missing share: want ErrShareUnavailable, got %v", err)
 	}

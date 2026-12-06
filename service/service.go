@@ -49,21 +49,21 @@ type Offers interface {
 	DiscardSDK(wg stores.Workgroup, share stores.Share)
 }
 
-// Service manages renters: plans as indexd quotas, renters as connect keys, and
-// their workgroups' connections to the share.
+// Service manages renters: plans as indexd quotas, renters as connect keys,
+// their workgroups' connections to the share, and their invoices.
 type Service struct {
 	store   *stores.Database
 	indexd  Admin
 	connect Connector
 	offers  Offers
-	share   string
+	cfg     stores.ServiceConfig
 	appID   types.Hash256
 }
 
 // New returns a service on the store and the indexd admin API, connecting the
-// renters' workgroups to the named share as the app with the ID. offers may be nil.
-func New(store *stores.Database, indexd Admin, connector Connector, offers Offers, share string, appID types.Hash256) *Service {
-	return &Service{store: store, indexd: indexd, connect: connector, offers: offers, share: share, appID: appID}
+// renters' workgroups to the configured share as the app with the ID. offers may be nil.
+func New(store *stores.Database, indexd Admin, connector Connector, offers Offers, cfg stores.ServiceConfig, appID types.Hash256) *Service {
+	return &Service{store: store, indexd: indexd, connect: connector, offers: offers, cfg: cfg, appID: appID}
 }
 
 // SDKConnector connects with the siastorage SDK.
@@ -271,7 +271,7 @@ func (s *Service) checkMemberLimit(r stores.Renter, plan stores.Plan) error {
 
 // indexdShare is the share the renters connect to, which has to be an indexd one.
 func (s *Service) indexdShare() (stores.Share, error) {
-	share, err := s.store.GetShare(s.share)
+	share, err := s.store.GetShare(s.cfg.Share)
 	if err != nil {
 		return stores.Share{}, err
 	}
@@ -326,7 +326,7 @@ func (s *Service) grantShare(share stores.Share, wg stores.Workgroup, username s
 // RemoveWorkgroup deletes the workgroup's account at the indexer, which releases
 // its pinned data, and then the workgroup with its members.
 func (s *Service) RemoveWorkgroup(ctx context.Context, wg stores.Workgroup) error {
-	share, err := s.store.GetShare(s.share)
+	share, err := s.store.GetShare(s.cfg.Share)
 	if err != nil {
 		return err
 	}
