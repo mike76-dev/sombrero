@@ -268,8 +268,8 @@ func (s *Service) ExportInvoices(w io.Writer, from, to time.Time) error {
 		r := renters[inv.Renter]
 		cw.Write([]string{inv.Number, day(inv.IssuedAt), day(inv.DueAt), r.Handle, r.Email, r.Country, r.TaxID,
 			day(inv.PeriodStart), day(inv.PeriodEnd), inv.PlanName, inv.Currency,
-			strconv.FormatInt(inv.Net, 10), strconv.FormatFloat(float64(inv.TaxRate)/100, 'f', -1, 64), strconv.FormatInt(inv.Tax, 10),
-			strconv.FormatInt(inv.CreditApplied, 10), strconv.FormatInt(inv.Total, 10), string(inv.Status),
+			decimal(inv.Net, inv.Currency), strconv.FormatFloat(float64(inv.TaxRate)/100, 'f', -1, 64), decimal(inv.Tax, inv.Currency),
+			decimal(inv.CreditApplied, inv.Currency), decimal(inv.Total, inv.Currency), string(inv.Status),
 			day(inv.PaidAt), string(inv.PaidVia), inv.PaidReference})
 	}
 	cw.Flush()
@@ -300,7 +300,7 @@ func (s *Service) ExportLedger(w io.Writer, from, to time.Time) error {
 			}
 		}
 		cw.Write([]string{e.OutputID.String(), e.TxnID.String(), renters[e.Renter].Handle, stamp(e.SeenAt), stamp(e.FinalAt), string(e.State),
-			e.Value.String(), e.Currency, strconv.FormatFloat(e.Rate, 'f', -1, 64), strconv.FormatInt(e.FiatValue, 10), number, strconv.FormatInt(e.Credit, 10)})
+			e.Value.String(), e.Currency, strconv.FormatFloat(e.Rate, 'f', -1, 64), decimal(e.FiatValue, e.Currency), number, decimal(e.Credit, e.Currency)})
 	}
 	cw.Flush()
 	return cw.Error()

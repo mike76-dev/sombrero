@@ -128,6 +128,11 @@ func renderInvoice(d invoiceDocument) ([]byte, error) {
 // money formats an amount in the smallest unit of the currency with the
 // currency's own number of decimals, the code after it.
 func money(amount int64, code string) string {
+	return decimal(amount, code) + " " + code
+}
+
+// decimal is money without the code: the plain number, as a ledger holds it.
+func decimal(amount int64, code string) string {
 	scale := 2
 	if unit, err := currency.ParseISO(code); err == nil {
 		scale, _ = currency.Standard.Rounding(unit)
@@ -137,13 +142,13 @@ func money(amount int64, code string) string {
 		sign, amount = "-", -amount
 	}
 	if scale == 0 {
-		return fmt.Sprintf("%s%d %s", sign, amount, code)
+		return fmt.Sprintf("%s%d", sign, amount)
 	}
 	div := int64(1)
 	for range scale {
 		div *= 10
 	}
-	return fmt.Sprintf("%s%d.%0*d %s", sign, amount/div, scale, amount%div, code)
+	return fmt.Sprintf("%s%d.%0*d", sign, amount/div, scale, amount%div)
 }
 
 // percent formats a rate in hundredths of a percent, without trailing zeros.

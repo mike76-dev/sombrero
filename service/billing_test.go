@@ -238,7 +238,7 @@ func TestExport(t *testing.T) {
 	if err != nil || len(rows) != 2 {
 		t.Fatalf("want a header and the one invoice of March, got %v, %v", rows, err)
 	}
-	if rows[1][0] != "2026-00001" || rows[1][3] != "acme" || rows[1][10] != "EUR" || rows[1][11] != "900" || rows[1][12] != "19" || rows[1][15] != "1071" {
+	if rows[1][0] != "2026-00001" || rows[1][3] != "acme" || rows[1][10] != "EUR" || rows[1][11] != "9.00" || rows[1][12] != "19" || rows[1][13] != "1.71" || rows[1][15] != "10.71" {
 		t.Errorf("want the invoice's number, renter and amounts, got %v", rows[1])
 	}
 	buf.Reset()
