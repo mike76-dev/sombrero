@@ -151,6 +151,13 @@ function Sentence({ share, entry: e }: { share: string; entry: ActivityEntry }):
           {size}
         </>
       )
+    case 'parked':
+      return (
+        <>
+          could not store <Place share={share} path={e.path} />
+          {size}; the file is kept until there is room for it
+        </>
+      )
     case 'delete':
       return (
         <>

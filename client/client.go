@@ -84,13 +84,15 @@ type FileInfo struct {
 	ModifiedAt time.Time
 }
 
-// ObjectInfo contains the most important information about an object.
+// ObjectInfo contains the most important information about an object. Parked
+// marks a file the indexer refused, kept in the buffer until there is room.
 type ObjectInfo struct {
 	Key        string
 	ETag       string
 	CreatedAt  time.Time
 	ModifiedAt time.Time
 	Size       uint64
+	Parked     bool
 }
 
 // Client provides an interface for accessing Sia-based remote shares.

@@ -17,6 +17,8 @@ const (
 	ActivityMkdir   = "mkdir"
 	ActivityRmdir   = "rmdir"
 	ActivityRestore = "restore"
+	// ActivityParked notes a file the indexer refused, kept until there is room for it.
+	ActivityParked = "parked"
 )
 
 const (

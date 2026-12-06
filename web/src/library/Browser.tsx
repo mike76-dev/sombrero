@@ -1006,6 +1006,11 @@ function Row({
             {entry.name}
           </a>
         )}
+        {entry.parked && (
+          <span className="flag" data-tip="The network refused this file; it is kept until there is room for it">
+            not stored
+          </span>
+        )}
       </td>
       <td className="col-size muted">{entry.dir ? '' : formatBytes(entry.size)}</td>
       <td className="col-time muted">{formatTime(entry.modifiedAt)}</td>

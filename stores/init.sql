@@ -209,11 +209,14 @@ CREATE INDEX idx_metadata_buffer_id ON metadata (buffer_id) WHERE buffer_id IS N
 CREATE INDEX idx_metadata_upload_id ON metadata (upload_id);
 CREATE UNIQUE INDEX idx_metadata_object_offset ON metadata (object_id, obj_offset);
 
+-- A parked job is one the indexer refused for good, such as over the storage
+-- limit; it waits out of the queue until the client finds room again.
 CREATE TABLE upload_jobs (
     id BIGSERIAL PRIMARY KEY,
     upload_id BIGINT REFERENCES uploads(id) ON DELETE CASCADE,
     metadata_id BIGINT NOT NULL UNIQUE REFERENCES metadata(id) ON DELETE CASCADE,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    parked_at TIMESTAMPTZ
 );
 CREATE INDEX idx_upload_jobs_upload_id ON upload_jobs (upload_id) WHERE upload_id IS NOT NULL;
 

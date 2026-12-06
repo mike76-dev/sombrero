@@ -66,6 +66,10 @@ func (h *Handler) uploadHandler(w http.ResponseWriter, req *http.Request, ps htt
 		writeError(w, "not a file", http.StatusBadRequest)
 		return
 	}
+	if insufficientStorage(ctx, c, req.ContentLength) {
+		writeError(w, "insufficient storage: the file is larger than the space left on the share", http.StatusInsufficientStorage)
+		return
+	}
 
 	size, failure := h.storeBody(ctx, c, s.account, share.Name, key, partSize, req.Body)
 	if failure != nil {
@@ -84,6 +88,22 @@ func (h *Handler) uploadHandler(w http.ResponseWriter, req *http.Request, ps htt
 type failure struct {
 	code    int
 	message string
+}
+
+// backlogFull is the answer to a write the buffer cap held back for too long.
+var backlogFull = &failure{http.StatusInsufficientStorage, "too much data is waiting to be uploaded; try again later"}
+
+// insufficientStorage reports whether a body of the declared length, where it
+// is declared, exceeds the room the account's quota on an indexd share has left.
+func insufficientStorage(ctx context.Context, c client.Client, length int64) bool {
+	if length <= 0 {
+		return false
+	}
+	st, err := c.Storage(ctx)
+	if err != nil || st.Type != "indexd" {
+		return false
+	}
+	return uint64(length) > st.RemainingStorage
 }
 
 // storeBody stores the body as the file at the key, over whatever was there,
@@ -117,6 +137,9 @@ func (h *Handler) storeBody(ctx context.Context, c client.Client, acc stores.Acc
 		if err != nil {
 			log.Printf("file API: failed to store part %d of %s on %s: %v", number, key, share, err)
 			h.abortUpload(ctx, c, key, id)
+			if errors.Is(err, client.ErrBacklogFull) {
+				return 0, backlogFull
+			}
 			return 0, &failure{http.StatusInternalServerError, "failed to store the file"}
 		}
 		parts = append(parts, api.MultipartCompletedPart{PartNumber: number, ETag: eTag})

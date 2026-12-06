@@ -1,0 +1,114 @@
+package files
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"testing"
+
+	"github.com/mike76-dev/sombrero/client"
+)
+
+// quotaClient is a writable client on an indexd share with the given room left.
+func quotaClient(remaining uint64) *mockClient {
+	mc := managedClient()
+	mc.storage = func() (client.StorageInfo, error) {
+		return client.StorageInfo{Type: "indexd", UsedStorage: 1000, RemainingStorage: remaining}, nil
+	}
+	return mc
+}
+
+// TestUploadRefusedByQuota verifies the 507 for a body over the room left, before it is
+// read, and for a write the buffer cap held back; a backend that cannot say is written to.
+func TestUploadRefusedByQuota(t *testing.T) {
+	mc := quotaClient(10)
+	h, w := loggedIn(t, &mockStore{}, &mockServer{client: mc, partSize: 100}, "alice", "hunter2")
+	if r := upload(h, w, "path=/x.txt", bytes.Repeat([]byte("x"), 11)); r.Code != http.StatusInsufficientStorage {
+		t.Errorf("a body over the room left: want %d, got %d (%s)", http.StatusInsufficientStorage, r.Code, r.Body.String())
+	}
+	if len(mc.started) != 0 {
+		t.Errorf("want nothing started for a refused body, got %v", mc.started)
+	}
+	if r := upload(h, w, "path=/x.txt", bytes.Repeat([]byte("x"), 10)); r.Code != http.StatusCreated {
+		t.Errorf("a body that fits: want %d, got %d (%s)", http.StatusCreated, r.Code, r.Body.String())
+	}
+
+	full := quotaClient(1 << 30)
+	full.writeErr = client.ErrBacklogFull
+	fh, fw := loggedIn(t, &mockStore{}, &mockServer{client: full, partSize: 100}, "alice", "hunter2")
+	if r := upload(fh, fw, "path=/x.txt", []byte("x")); r.Code != http.StatusInsufficientStorage {
+		t.Errorf("a full buffer: want %d, got %d (%s)", http.StatusInsufficientStorage, r.Code, r.Body.String())
+	}
+	if len(full.aborted) != 1 {
+		t.Errorf("a full buffer: want the upload aborted, got %v", full.aborted)
+	}
+
+	unknown := managedClient()
+	uh, uw := loggedIn(t, &mockStore{}, &mockServer{client: unknown, partSize: 100}, "alice", "hunter2")
+	if r := upload(uh, uw, "path=/x.txt", bytes.Repeat([]byte("x"), 11)); r.Code != http.StatusCreated {
+		t.Errorf("a backend that cannot say: want %d, got %d (%s)", http.StatusCreated, r.Code, r.Body.String())
+	}
+}
+
+// TestDAVUploadRefusedByQuota verifies the same two answers over WebDAV.
+func TestDAVUploadRefusedByQuota(t *testing.T) {
+	mc := quotaClient(10)
+	h := New(&mockStore{}, &mockServer{client: mc, partSize: 64}).DAV()
+	if w := davBody(h, http.MethodPut, "/dav/docs/Projects/x.txt", bytes.Repeat([]byte("x"), 11), nil); w.Code != http.StatusInsufficientStorage {
+		t.Errorf("a body over the room left: want %d, got %d (%s)", http.StatusInsufficientStorage, w.Code, w.Body.String())
+	}
+	if len(mc.started) != 0 {
+		t.Errorf("want nothing started for a refused body, got %v", mc.started)
+	}
+	if w := davBody(h, http.MethodPut, "/dav/docs/Projects/x.txt", bytes.Repeat([]byte("x"), 10), nil); w.Code != http.StatusCreated {
+		t.Errorf("a body that fits: want %d, got %d (%s)", http.StatusCreated, w.Code, w.Body.String())
+	}
+
+	full := quotaClient(1 << 30)
+	full.writeErr = client.ErrBacklogFull
+	fh := New(&mockStore{}, &mockServer{client: full, partSize: 64}).DAV()
+	w := davBody(fh, http.MethodPut, "/dav/docs/Projects/x.txt", bytes.Repeat([]byte("x"), 100), nil)
+	if w.Code != http.StatusInsufficientStorage {
+		t.Errorf("a full buffer: want %d, got %d (%s)", http.StatusInsufficientStorage, w.Code, w.Body.String())
+	}
+	if len(full.aborted) != 1 {
+		t.Errorf("a full buffer: want the upload aborted, got %v", full.aborted)
+	}
+
+	other := quotaClient(1 << 30)
+	other.writeErr = errors.New("disk on fire")
+	oh := New(&mockStore{}, &mockServer{client: other, partSize: 64}).DAV()
+	if w := davBody(oh, http.MethodPut, "/dav/docs/Projects/x.txt", bytes.Repeat([]byte("x"), 100), nil); w.Code != http.StatusMethodNotAllowed {
+		t.Errorf("another failed write: want the library's %d kept, got %d", http.StatusMethodNotAllowed, w.Code)
+	}
+}
+
+// TestSharesReportStorage verifies that an indexd share lists the three numbers
+// of the workgroup's quota and the room left, and a renterd share none.
+func TestSharesReportStorage(t *testing.T) {
+	mc := quotaClient(5000)
+	ms := &mockStore{
+		versionsBytes: func(share string, _ int) (uint64, error) { return 300, nil },
+		bufferedBytes: func(share string, _ int) (uint64, error) { return 40, nil },
+	}
+	h, w := loggedIn(t, ms, &mockServer{client: mc, partSize: 100}, "alice", "hunter2")
+	r := call(h, http.MethodGet, "/shares", "", w)
+	if r.Code != http.StatusOK {
+		t.Fatalf("GET /shares: want %d, got %d (%s)", http.StatusOK, r.Code, r.Body.String())
+	}
+	var got []ShareInfo
+	if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
+		t.Fatalf("decoding the shares: %v", err)
+	}
+	if len(got) != 2 || got[0].Name != "docs" || got[1].Name != "pub" {
+		t.Fatalf("want docs and pub, got %+v", got)
+	}
+	want := ShareStorage{Used: 1000, Versions: 300, Buffered: 40, Remaining: 5000}
+	if got[0].Storage == nil || *got[0].Storage != want {
+		t.Errorf("want the storage of docs %+v, got %+v", want, got[0].Storage)
+	}
+	if got[1].Storage != nil {
+		t.Errorf("want no storage for the renterd share, got %+v", got[1].Storage)
+	}
+}

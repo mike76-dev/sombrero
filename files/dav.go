@@ -52,8 +52,53 @@ func (h *Handler) DAV() http.Handler {
 			writeError(w, "authentication required", http.StatusUnauthorized)
 			return
 		}
-		wd.ServeHTTP(w, req.WithContext(context.WithValue(req.Context(), davSession{}, s)))
+		ctx := context.WithValue(req.Context(), davSession{}, s)
+
+		// A file the quota has no room for is refused before its body is read.
+		if req.Method == http.MethodPut && req.ContentLength > 0 {
+			fs := davFS{h: h}
+			if p, err := fs.placeOf(ctx, strings.TrimPrefix(req.URL.Path, davPrefix)); err == nil && p.client != nil && insufficientStorage(ctx, p.client, req.ContentLength) {
+				writeError(w, "insufficient storage: the file is larger than the space left on the share", http.StatusInsufficientStorage)
+				return
+			}
+		}
+
+		// The library answers every failed write with 405; the one the buffer
+		// cap caused is told apart here and answered as what it is.
+		outcome := &davOutcome{}
+		ctx = context.WithValue(ctx, davOutcome{}, outcome)
+		wd.ServeHTTP(&davStatus{ResponseWriter: w, outcome: outcome}, req.WithContext(ctx))
 	})
+}
+
+// davOutcome carries the error that failed a write out of the file system,
+// which only reports it to the WebDAV library as a status.
+type davOutcome struct {
+	err error
+}
+
+// davStatus rewrites the status of a write the buffer cap refused.
+type davStatus struct {
+	http.ResponseWriter
+	outcome *davOutcome
+	rewrote bool
+}
+
+func (d *davStatus) WriteHeader(code int) {
+	if code == http.StatusMethodNotAllowed && errors.Is(d.outcome.err, client.ErrBacklogFull) {
+		d.rewrote = true
+		d.ResponseWriter.WriteHeader(http.StatusInsufficientStorage)
+		d.ResponseWriter.Write([]byte(backlogFull.message))
+		return
+	}
+	d.ResponseWriter.WriteHeader(code)
+}
+
+func (d *davStatus) Write(b []byte) (int, error) {
+	if d.rewrote {
+		return len(b), nil
+	}
+	return d.ResponseWriter.Write(b)
 }
 
 // basicAuth reads the share credentials from the request: the username with
@@ -495,13 +540,16 @@ func (w *davWriter) flush() error {
 	return nil
 }
 
-// fail abandons the upload and remembers why.
+// fail abandons the upload and remembers why, for the writer and the request.
 func (w *davWriter) fail(err error) error {
 	if w.id != "" {
 		w.h.abortUpload(w.ctx, w.place.client, w.place.key, w.id)
 		w.id = ""
 	}
 	w.failed = err
+	if o, ok := w.ctx.Value(davOutcome{}).(*davOutcome); ok {
+		o.err = err
+	}
 	return err
 }
 

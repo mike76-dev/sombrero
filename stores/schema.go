@@ -283,6 +283,9 @@ $$ LANGUAGE SQL STABLE
 		CREATE INDEX idx_ledger_renter ON ledger (renter, seen_at);
 		CREATE INDEX idx_ledger_invoice ON ledger (invoice)
 	`},
+	{name: "park the uploads the indexer refuses", sql: `
+		ALTER TABLE upload_jobs ADD COLUMN parked_at TIMESTAMPTZ
+	`},
 }
 
 // schemaVersion is the version of the schema that init.sql creates.

@@ -139,6 +139,24 @@ a.share-card:hover {
   margin-top: 8px;
 }
 
+.share-storage {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 2px 12px;
+  margin: 10px 0 0;
+  font-size: 13px;
+}
+
+.share-storage dt {
+  color: var(--text-muted);
+}
+
+.share-storage dd {
+  margin: 0;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
 .crumbs {
   display: flex;
   flex-wrap: wrap;

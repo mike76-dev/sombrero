@@ -33,6 +33,13 @@ type Store interface {
 	DeleteLink(token string, acc stores.Account) error
 }
 
+// storageMeter is a store that can say what a workgroup holds on a share
+// besides its files: the kept versions, and the data still in the buffer.
+type storageMeter interface {
+	VersionsBytes(share string, workgroup int) (uint64, error)
+	BufferedBytes(share string, workgroup int) (uint64, error)
+}
+
 // Server is as much of the SMB server as the file API needs: the way to the
 // storage behind each share.
 type Server interface {

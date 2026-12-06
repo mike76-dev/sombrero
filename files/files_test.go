@@ -41,6 +41,22 @@ type mockStore struct {
 	link                func(string) (stores.Link, error)
 	links               func(string, string, stores.Account) ([]stores.Link, error)
 	deleteLink          func(string, stores.Account) error
+	versionsBytes       func(string, int) (uint64, error)
+	bufferedBytes       func(string, int) (uint64, error)
+}
+
+func (m *mockStore) VersionsBytes(share string, workgroup int) (uint64, error) {
+	if m.versionsBytes != nil {
+		return m.versionsBytes(share, workgroup)
+	}
+	return 0, nil
+}
+
+func (m *mockStore) BufferedBytes(share string, workgroup int) (uint64, error) {
+	if m.bufferedBytes != nil {
+		return m.bufferedBytes(share, workgroup)
+	}
+	return 0, nil
 }
 
 func (m *mockStore) Activity(share string, acc stores.Account, before uint64, limit int) ([]stores.Activity, error) {

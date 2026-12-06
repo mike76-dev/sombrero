@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"go.sia.tech/core/types"
 	"lukechampine.com/frand"
@@ -705,6 +706,7 @@ func (db *Database) ClaimUploadJob(share string, workgroup int, minSize uint64) 
 				WHERE o.share_name = $1
 					AND o.workgroup = $2
 					AND m.data_length >= $3
+					AND uj.parked_at IS NULL
 				ORDER BY uj.created_at
 				FOR UPDATE OF uj SKIP LOCKED
 				LIMIT 1
@@ -815,6 +817,7 @@ func (db *Database) ClaimPackedSlab(share string, workgroup int, slabSize uint64
 					AND m.buffer_id IS NOT NULL
 					AND m.upload_id IS NULL
 					AND m.data_length < $3::BIGINT
+					AND uj.parked_at IS NULL
 			),
 			cutoff AS (
 				SELECT c.id
@@ -839,6 +842,7 @@ func (db *Database) ClaimPackedSlab(share string, workgroup int, slabSize uint64
 				WHERE m.buffer_id IS NOT NULL
 					AND m.upload_id IS NULL
 					AND m.data_length < $3::BIGINT
+					AND uj.parked_at IS NULL
 				FOR UPDATE OF uj SKIP LOCKED
 			),
 			running AS (
@@ -973,6 +977,126 @@ func (db *Database) BufferedBytes(share string, workgroup int) (bytes uint64, er
 			return fmt.Errorf("failed to measure the buffered data: %w", err)
 		}
 		bytes = uint64(total)
+		return nil
+	})
+	return
+}
+
+// VersionsBytes returns how much data the kept versions of the share and
+// workgroup's files hold, which stays pinned until they are purged.
+func (db *Database) VersionsBytes(share string, workgroup int) (bytes uint64, err error) {
+	err = db.txn(func(ctx context.Context, tx pgx.Tx) error {
+		const query = `
+			SELECT COALESCE(SUM(o.size), 0)
+			FROM versions v
+			JOIN objects o ON o.id = v.object_id
+			WHERE o.share_name = $1
+				AND o.workgroup = $2
+		`
+		var total int64
+		if err := tx.QueryRow(ctx, query, share, workgroup).Scan(&total); err != nil {
+			return fmt.Errorf("failed to measure the versions: %w", err)
+		}
+		bytes = uint64(total)
+		return nil
+	})
+	return
+}
+
+// ParkedFile is a file with a piece the indexer refused, and who wrote it.
+type ParkedFile struct {
+	Path  string
+	Size  uint64
+	Owner Account
+}
+
+// ParkUploadJobs puts the claimed jobs back in the queue as parked, out of the
+// claims' reach, and returns the files that had no parked piece before.
+func (db *Database) ParkUploadJobs(jobs []UploadJob) (fresh []ParkedFile, err error) {
+	err = db.txn(func(ctx context.Context, tx pgx.Tx) error {
+		ids := make([]uint64, 0, len(jobs))
+		for _, job := range jobs {
+			ids = append(ids, job.MetadataID)
+		}
+		const before = `
+			SELECT DISTINCT o.id
+			FROM metadata m
+			JOIN objects o ON o.id = m.object_id
+			WHERE m.id = ANY($1)
+				AND NOT EXISTS (
+					SELECT 1 FROM metadata pm
+					JOIN upload_jobs puj ON puj.metadata_id = pm.id
+					WHERE pm.object_id = o.id AND puj.parked_at IS NOT NULL
+				)
+		`
+		rows, err := tx.Query(ctx, before, ids)
+		if err != nil {
+			return fmt.Errorf("failed to find the files being parked: %w", err)
+		}
+		objects, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+		if err != nil {
+			return fmt.Errorf("failed to find the files being parked: %w", err)
+		}
+
+		const park = `
+			INSERT INTO upload_jobs (upload_id, metadata_id, parked_at)
+			SELECT NULLIF($1, 0::BIGINT), m.id, NOW()
+			FROM metadata m
+			WHERE m.id = $2
+			ON CONFLICT (metadata_id) DO UPDATE SET parked_at = NOW()
+		`
+		for _, job := range jobs {
+			if _, err := tx.Exec(ctx, park, job.UploadID, job.MetadataID); err != nil {
+				return fmt.Errorf("failed to park the upload job: %w", err)
+			}
+		}
+
+		const owners = `
+			SELECT o.full_path, o.size, a.account_name, w.uuid
+			FROM objects o
+			JOIN accounts a ON a.id = o.account
+			JOIN workgroups w ON w.id = o.workgroup
+			WHERE o.id = ANY($1)
+			ORDER BY o.full_path
+		`
+		rows, err = tx.Query(ctx, owners, objects)
+		if err != nil {
+			return fmt.Errorf("failed to find the owners of the parked files: %w", err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var f ParkedFile
+			var u uuid.UUID
+			if err := rows.Scan(&f.Path, &f.Size, &f.Owner.Username, &u); err != nil {
+				return fmt.Errorf("failed to scan a parked file: %w", err)
+			}
+			f.Owner.Workgroup = u.String()
+			fresh = append(fresh, f)
+		}
+		return rows.Err()
+	})
+	return
+}
+
+// UnparkUploadJobs puts the parked jobs of the share and workgroup back within
+// the claims' reach, and returns how many there were.
+func (db *Database) UnparkUploadJobs(share string, workgroup int) (n int, err error) {
+	err = db.txn(func(ctx context.Context, tx pgx.Tx) error {
+		const query = `
+			UPDATE upload_jobs uj
+			SET parked_at = NULL
+			FROM metadata m
+			JOIN objects o ON o.id = m.object_id
+			WHERE uj.metadata_id = m.id
+				AND uj.parked_at IS NOT NULL
+				AND o.share_name = $1
+				AND o.workgroup = $2
+		`
+		tag, err := tx.Exec(ctx, query, share, workgroup)
+		if err != nil {
+			return fmt.Errorf("failed to unpark the upload jobs: %w", err)
+		}
+		n = int(tag.RowsAffected())
 		return nil
 	})
 	return

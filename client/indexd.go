@@ -761,6 +761,7 @@ func (ic *IndexdClient) List(ctx context.Context, acc stores.Account, path strin
 			CreatedAt:  om.CreatedAt,
 			ModifiedAt: om.ModifiedAt,
 			Size:       om.Size,
+			Parked:     om.Parked,
 		}
 		if om.IsDir && om.Path != "/" {
 			oi.Key += "/"
@@ -778,7 +779,7 @@ func (ic *IndexdClient) Search(ctx context.Context, acc stores.Account, text str
 		return nil, err
 	}
 	for _, om := range oms {
-		oi := ObjectInfo{Key: om.Path, CreatedAt: om.CreatedAt, ModifiedAt: om.ModifiedAt, Size: om.Size}
+		oi := ObjectInfo{Key: om.Path, CreatedAt: om.CreatedAt, ModifiedAt: om.ModifiedAt, Size: om.Size, Parked: om.Parked}
 		if om.IsDir {
 			oi.Key += "/"
 		}
@@ -813,6 +814,7 @@ func (ic *IndexdClient) Object(ctx context.Context, acc stores.Account, path str
 		CreatedAt:  om.CreatedAt,
 		ModifiedAt: om.ModifiedAt,
 		Size:       om.Size,
+		Parked:     om.Parked,
 	}
 
 	if om.IsDir && om.Path != "/" {
@@ -933,7 +935,7 @@ func (ic *IndexdClient) ListAt(ctx context.Context, acc stores.Account, path str
 	}
 	ois := make([]ObjectInfo, 0, len(oms))
 	for _, om := range oms {
-		oi := ObjectInfo{Key: om.Path, CreatedAt: om.CreatedAt, ModifiedAt: om.ModifiedAt, Size: om.Size}
+		oi := ObjectInfo{Key: om.Path, CreatedAt: om.CreatedAt, ModifiedAt: om.ModifiedAt, Size: om.Size, Parked: om.Parked}
 		if om.IsDir {
 			oi.Key += "/"
 		}
@@ -1776,6 +1778,10 @@ func (ic *IndexdClient) processUpload(ctx context.Context) error {
 
 	key, err := ic.upload(ctx, bytes.NewReader(job.Data), ic.tag([]stores.UploadJob{job}))
 	if err != nil {
+		if permanentRefusal(err) {
+			ic.park([]stores.UploadJob{job}, err)
+			return nil
+		}
 		_ = ic.db.RequeueUploadJob(job.UploadID, job.MetadataID)
 		return fmt.Errorf("couldn't upload slab: %v", err)
 	}
@@ -1803,6 +1809,56 @@ func (ic *IndexdClient) processUpload(ctx context.Context) error {
 	}
 
 	return nil
+}
+
+// permanentRefusal reports whether the indexer refused a slab for a reason no retry
+// will change: the account is over its storage limit, or the redundancy is not accepted.
+func permanentRefusal(err error) bool {
+	msg := err.Error()
+	return strings.Contains(msg, "storage limit exceeded") || strings.Contains(msg, "redundancy")
+}
+
+// park takes the refused jobs out of the queue until there is room again, and
+// notes each file that just became stuck in the feed.
+func (ic *IndexdClient) park(jobs []stores.UploadJob, cause error) {
+	fresh, err := ic.db.ParkUploadJobs(jobs)
+	if err != nil {
+		log.Printf("failed to park %d piece(s) of share %s, workgroup %d: %v", len(jobs), ic.share, ic.workgroup, err)
+		for _, job := range jobs {
+			_ = ic.db.RequeueUploadJob(job.UploadID, job.MetadataID)
+		}
+		return
+	}
+	log.Printf("share %s, workgroup %d: parked %d piece(s) the indexer refused: %v", ic.share, ic.workgroup, len(jobs), cause)
+	for _, f := range fresh {
+		recordActivity(ic.db, ic.share, f.Owner, stores.ActivityParked, f.Path, "", f.Size)
+	}
+}
+
+// unparkIfRoom puts the parked jobs back in the queue once the indexer reports
+// room again, so that a renter who freed space or upgraded sees them stored.
+func (ic *IndexdClient) unparkIfRoom(ctx context.Context) {
+	st, err := ic.queryStorage(ctx)
+	if err != nil || st.RemainingStorage == 0 {
+		return
+	}
+	n, err := ic.db.UnparkUploadJobs(ic.share, ic.workgroup)
+	if err != nil {
+		log.Printf("failed to unpark the upload jobs of share %s, workgroup %d: %v", ic.share, ic.workgroup, err)
+		return
+	}
+	if n == 0 {
+		return
+	}
+	log.Printf("share %s, workgroup %d: %d parked piece(s) back in the queue", ic.share, ic.workgroup, n)
+	select {
+	case ic.jobsChan <- struct{}{}:
+	default:
+	}
+	select {
+	case ic.packChan <- struct{}{}:
+	default:
+	}
 }
 
 // packSlab concatenates the claimed pieces into the slab to upload, cutting the
@@ -1878,6 +1934,10 @@ func (ic *IndexdClient) processPackedSlab(ctx context.Context) error {
 
 	key, err := ic.upload(ctx, bytes.NewReader(slab), ic.tag(jobs))
 	if err != nil {
+		if permanentRefusal(err) {
+			ic.park(jobs, err)
+			return nil
+		}
 		for _, job := range jobs {
 			if rerr := ic.db.RequeueUploadJob(job.UploadID, job.MetadataID); rerr != nil {
 				log.Printf("failed to requeue packed piece %d: %v", job.MetadataID, rerr)
@@ -1989,6 +2049,7 @@ func (ic *IndexdClient) cleanupUploadJobs(ctx context.Context) {
 		}
 		ic.retryPendingUnpins(ctx)
 		suspects = ic.requeueStrandedPieces(suspects)
+		ic.unparkIfRoom(ctx)
 
 		select {
 		case <-ic.drainChan:

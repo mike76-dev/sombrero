@@ -25,7 +25,16 @@ type ObjectMeta struct {
 	CreatedAt  time.Time
 	ModifiedAt time.Time
 	IsDir      bool
+	// Parked marks a file with a piece the indexer refused, waiting for room.
+	Parked bool
 }
+
+// parkedObject is the column that says whether any piece of the object o is parked.
+const parkedObject = `EXISTS (
+	SELECT 1 FROM metadata pm
+	JOIN upload_jobs puj ON puj.metadata_id = pm.id
+	WHERE pm.object_id = o.id AND puj.parked_at IS NOT NULL
+) AS parked`
 
 // listedDirectory finds the directory the account may list at the path, nil
 // for the root, reporting whether there is one.
@@ -76,7 +85,8 @@ func (db *Database) ListObjects(acc Account, shareName, path string) (objects []
 				0::bigint AS size,
 				d.created_at,
 				d.modified_at,
-				TRUE AS is_dir
+				TRUE AS is_dir,
+				FALSE AS parked
 			FROM directories d
 			CROSS JOIN caller c
 			WHERE d.share_name = $1
@@ -99,7 +109,8 @@ func (db *Database) ListObjects(acc Account, shareName, path string) (objects []
 				o.size,
 				o.created_at,
 				o.modified_at,
-				FALSE AS is_dir
+				FALSE AS is_dir,
+				` + parkedObject + `
 			FROM objects o
 			JOIN accounts owner ON owner.id = o.account
 			LEFT JOIN directories od
@@ -135,7 +146,7 @@ func (db *Database) ListObjects(acc Account, shareName, path string) (objects []
 
 		for rows.Next() {
 			var obj ObjectMeta
-			if err := rows.Scan(&obj.Path, &obj.Size, &obj.CreatedAt, &obj.ModifiedAt, &obj.IsDir); err != nil {
+			if err := rows.Scan(&obj.Path, &obj.Size, &obj.CreatedAt, &obj.ModifiedAt, &obj.IsDir, &obj.Parked); err != nil {
 				return fmt.Errorf("failed to scan object: %v", err)
 			}
 			objects = append(objects, obj)
@@ -258,14 +269,15 @@ func (db *Database) Object(acc Account, shareName, path string) (object ObjectMe
 				FROM accounts
 				WHERE id = $3
 			)
-			SELECT path, size, created_at, modified_at, is_dir
+			SELECT path, size, created_at, modified_at, is_dir, parked
 			FROM (
 				SELECT
 					d.full_path AS path,
 					0::bigint AS size,
 					d.created_at,
 					d.modified_at,
-					TRUE AS is_dir
+					TRUE AS is_dir,
+					FALSE AS parked
 				FROM directories d
 				JOIN accounts owner ON owner.id = d.account
 				CROSS JOIN caller c
@@ -285,7 +297,8 @@ func (db *Database) Object(acc Account, shareName, path string) (object ObjectMe
 					o.size,
 					o.created_at,
 					o.modified_at,
-					FALSE AS is_dir
+					FALSE AS is_dir,
+					` + parkedObject + `
 				FROM objects o
 				JOIN accounts owner ON owner.id = o.account
 				LEFT JOIN directories od
@@ -308,7 +321,7 @@ func (db *Database) Object(acc Account, shareName, path string) (object ObjectMe
 			LIMIT 1
 		`
 
-		if err := tx.QueryRow(ctx, query, shareName, path, acc.ID).Scan(&object.Path, &object.Size, &object.CreatedAt, &object.ModifiedAt, &object.IsDir); err != nil {
+		if err := tx.QueryRow(ctx, query, shareName, path, acc.ID).Scan(&object.Path, &object.Size, &object.CreatedAt, &object.ModifiedAt, &object.IsDir, &object.Parked); err != nil {
 			if err == pgx.ErrNoRows {
 				return ErrNotFound
 			} else {
