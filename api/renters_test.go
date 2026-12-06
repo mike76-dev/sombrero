@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"regexp"
 	"strings"
@@ -258,6 +259,12 @@ func TestPlans(t *testing.T) {
 
 	svc.fail = errors.New("indexd down")
 	checkStatus(t, doRequest(api, "PUT", "/plan/big", good), http.StatusInternalServerError)
+	svc.fail = fmt.Errorf("%w: 401 Unauthorized", service.ErrIndexd)
+	w = doRequest(api, "PUT", "/plan/big", good)
+	checkStatus(t, w, http.StatusBadGateway)
+	if msg := decodeJSON[string](t, w); !strings.Contains(msg, "401") {
+		t.Errorf("want the indexer's answer passed on, got %q", msg)
+	}
 }
 
 // TestRenters verifies creating a renter, the summary list, the detail and the

@@ -116,8 +116,13 @@ func writeServiceError(w http.ResponseWriter, err error) {
 		errors.Is(err, service.ErrWorkgroupLimit), errors.Is(err, service.ErrMemberLimit), errors.Is(err, service.ErrPlanTooSmall),
 		errors.Is(err, service.ErrShareUnavailable):
 		writeError(w, err.Error(), http.StatusConflict)
+	case errors.Is(err, service.ErrNotFound):
+		writeError(w, err.Error(), http.StatusNotFound)
 	case errors.Is(err, stores.ErrNotFound):
 		writeError(w, "not found", http.StatusNotFound)
+	case errors.Is(err, service.ErrIndexd):
+		// The operator reads this, and the indexer's own words say what to fix.
+		writeError(w, err.Error(), http.StatusBadGateway)
 	default:
 		log.Printf("service: %v", err)
 		writeError(w, "internal error", http.StatusInternalServerError)

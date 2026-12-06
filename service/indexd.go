@@ -19,8 +19,12 @@ import (
 	"go.sia.tech/indexd/accounts"
 )
 
-// ErrNotFound is returned when indexd has no record of what was asked for.
-var ErrNotFound = errors.New("not found on the indexer")
+var (
+	// ErrNotFound is returned when indexd has no record of what was asked for.
+	ErrNotFound = errors.New("not found on the indexer")
+	// ErrIndexd is in every error of a request the indexd admin API did not answer well.
+	ErrIndexd = errors.New("indexd admin API")
+)
 
 // Admin is what the service asks of the operator's indexd; Indexd is the real one.
 type Admin interface {
@@ -42,10 +46,15 @@ type Indexd struct {
 	http     *http.Client
 }
 
-// NewIndexd returns a client of the admin API at the address.
+// NewIndexd returns a client of the admin API at the address, which is where
+// indexd serves its UI: the API itself answers under /api, added here if absent.
 func NewIndexd(address, password string) *Indexd {
+	address = strings.TrimRight(address, "/")
+	if !strings.HasSuffix(address, "/api") {
+		address += "/api"
+	}
 	return &Indexd{
-		address:  strings.TrimRight(address, "/"),
+		address:  address,
 		password: password,
 		http:     &http.Client{Timeout: 30 * time.Second},
 	}
@@ -72,7 +81,7 @@ func (c *Indexd) call(ctx context.Context, method, path string, body, out any) e
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return fmt.Errorf("indexd admin API: %w", err)
+		return fmt.Errorf("%w: %w", ErrIndexd, err)
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
@@ -83,7 +92,7 @@ func (c *Indexd) call(ctx context.Context, method, path string, body, out any) e
 	case resp.StatusCode == http.StatusNotFound:
 		return fmt.Errorf("%w: %s", ErrNotFound, strings.TrimSpace(string(data)))
 	case resp.StatusCode < 200 || resp.StatusCode > 299:
-		return fmt.Errorf("indexd admin API: %s: %s", resp.Status, strings.TrimSpace(string(data)))
+		return fmt.Errorf("%w: %s: %s", ErrIndexd, resp.Status, strings.TrimSpace(string(data)))
 	case out != nil && len(bytes.TrimSpace(data)) > 0:
 		if err := json.Unmarshal(data, out); err != nil {
 			return fmt.Errorf("failed to decode the response: %w", err)

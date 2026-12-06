@@ -20,7 +20,9 @@ func adminServer(t *testing.T, quotas map[string]accounts.Quota) (*httptest.Serv
 	t.Helper()
 	var calls []string
 	mux := http.NewServeMux()
-	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+	// As indexd does, the UI answers at the root and the API under /api.
+	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("<html>")) })
+	mux.Handle("/api/", http.StripPrefix("/api", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls = append(calls, r.Method+" "+r.URL.Path)
 		if _, pw, ok := r.BasicAuth(); !ok || pw != "adminpw" {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
@@ -60,7 +62,7 @@ func adminServer(t *testing.T, quotas map[string]accounts.Quota) (*httptest.Serv
 		default:
 			http.Error(w, "no such route", http.StatusTeapot)
 		}
-	})
+	})))
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return srv, &calls
@@ -75,6 +77,9 @@ func TestIndexdClient(t *testing.T) {
 
 	if _, err := NewIndexd(srv.URL+"/", "wrong").Quota(ctx, "default"); err == nil || !strings.Contains(err.Error(), "401") {
 		t.Errorf("a wrong password: want a 401 error, got %v", err)
+	}
+	if _, err := NewIndexd(srv.URL+"/api/", "adminpw").Quota(ctx, "default"); err != nil {
+		t.Errorf("an address that names /api already: %v", err)
 	}
 	c := NewIndexd(srv.URL+"/", "adminpw")
 
