@@ -45,6 +45,8 @@ const paths = {
   menu: 'M4 6h16 M4 12h16 M4 18h16',
   chevronDown: 'M6 9l6 6 6-6',
   chevronUp: 'M6 15l6-6 6 6',
+  building: 'M4 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16 M16 9h2a2 2 0 0 1 2 2v10 M3 21h18 M8 7h2 M8 11h2 M8 15h2 M12 7h2 M12 11h2 M12 15h2',
+  tag: 'M3 4v7l10 10 8-8L11 3H4a1 1 0 0 0-1 1z M7.5 7.5a.5.5 0 1 0 1 0a.5.5 0 1 0-1 0',
 }
 
 export type IconName = keyof typeof paths

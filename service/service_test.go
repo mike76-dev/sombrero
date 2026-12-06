@@ -320,6 +320,34 @@ func TestChangePlan(t *testing.T) {
 	}
 }
 
+// TestRemoveWorkgroup verifies that removing a workgroup deletes its account at the
+// indexer and frees its slot in the plan.
+func TestRemoveWorkgroup(t *testing.T) {
+	s, db, admin, _, r := newService(t)
+	ctx := context.Background()
+
+	wg, err := s.CreateWorkgroup(ctx, r, "", "alice", "pw12345")
+	if err != nil {
+		t.Fatalf("CreateWorkgroup: %v", err)
+	}
+	r, _ = db.Renter(r.ID)
+	if _, err := s.CreateWorkgroup(ctx, r, "sales", "bob", "pw12345"); err != nil {
+		t.Fatalf("CreateWorkgroup(sales): %v", err)
+	}
+	if err := s.RemoveWorkgroup(ctx, wg); err != nil {
+		t.Fatalf("RemoveWorkgroup: %v", err)
+	}
+	if len(admin.deleted) != 1 {
+		t.Errorf("want the one account deleted at the indexer, got %v", admin.deleted)
+	}
+	if wgs, err := db.RenterWorkgroups(r.ID); err != nil || len(wgs) != 1 || wgs[0].Name != "acme-sales" {
+		t.Errorf("want only acme-sales left, got %+v, %v", wgs, err)
+	}
+	if _, err := s.CreateWorkgroup(ctx, r, "", "alice", "pw12345"); err != nil {
+		t.Errorf("want the slot free again, got %v", err)
+	}
+}
+
 // TestCloseRenter verifies that closing deletes every connected account at the
 // indexer, then the connect key and the workgroups, and marks the renter closed.
 func TestCloseRenter(t *testing.T) {

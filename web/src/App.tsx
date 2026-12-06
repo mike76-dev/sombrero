@@ -9,21 +9,29 @@ import { BackupPage } from './pages/BackupPage'
 import { BansPage } from './pages/BansPage'
 import { StatsPage } from './pages/StatsPage'
 import { SettingsPage } from './pages/SettingsPage'
+import { RentersPage } from './pages/RentersPage'
+import { PlansPage } from './pages/PlansPage'
+import { getSettings } from './api/endpoints'
+import { useApiData } from './components/common'
 import { Icon, IconName } from './icons'
 import { ThemeButton, useTheme } from './theme'
 
+// The pages marked service are only listed on a server that runs the hosted
+// service; they still open from a link, and say so themselves otherwise.
 const pages = {
   wizard: { label: 'Setup wizard', icon: 'wand', component: WizardPage },
   workgroups: { label: 'Workgroups', icon: 'users', component: WorkgroupsPage },
   accounts: { label: 'Accounts', icon: 'user', component: AccountsPage },
   shares: { label: 'Shares', icon: 'folder', component: SharesPage },
   connections: { label: 'Connections', icon: 'link', component: ConnectionsPage },
+  renters: { label: 'Renters', icon: 'building', component: RentersPage, service: true },
+  plans: { label: 'Plans', icon: 'tag', component: PlansPage, service: true },
   import: { label: 'Import', icon: 'import', component: ImportPage },
   backup: { label: 'Backup', icon: 'archive', component: BackupPage },
   bans: { label: 'Bans', icon: 'ban', component: BansPage },
   stats: { label: 'Stats', icon: 'chart', component: StatsPage },
   settings: { label: 'Settings', icon: 'settings', component: SettingsPage },
-} satisfies Record<string, { label: string; icon: IconName; component: () => JSX.Element }>
+} satisfies Record<string, { label: string; icon: IconName; component: () => JSX.Element; service?: boolean }>
 
 type PageKey = keyof typeof pages
 
@@ -36,6 +44,10 @@ export default function App() {
   const [theme, toggleTheme] = useTheme()
   const [page, setPage] = useState<PageKey>(pageFromHash)
   const Page = pages[page].component
+  const { data: settings } = useApiData(() => getSettings())
+  const listed = (Object.keys(pages) as PageKey[]).filter(
+    (key) => !('service' in pages[key]) || settings?.service || page === key,
+  )
 
   useEffect(() => {
     window.location.hash = page
@@ -74,7 +86,7 @@ export default function App() {
           Sombrero
         </div>
         <nav className={menuOpen ? 'nav nav-open' : 'nav'} aria-label="Pages">
-          {(Object.keys(pages) as PageKey[]).map((key) => (
+          {listed.map((key) => (
             <button
               key={key}
               className={page === key ? 'nav-item nav-item-active' : 'nav-item'}

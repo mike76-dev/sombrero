@@ -19,6 +19,7 @@ import (
 	"github.com/mike76-dev/sombrero/api"
 	"github.com/mike76-dev/sombrero/client"
 	"github.com/mike76-dev/sombrero/files"
+	"github.com/mike76-dev/sombrero/service"
 	"github.com/mike76-dev/sombrero/stores"
 	"github.com/mike76-dev/sombrero/web"
 	sdk "go.sia.tech/siastorage"
@@ -126,6 +127,9 @@ func expire(ctx context.Context, db *stores.Database, s *server, versionAge, act
 		}
 		if _, err := db.ExpireLinks(); err != nil {
 			log.Printf("failed to expire the links: %v", err)
+		}
+		if _, err := db.ExpireRenterTokens(); err != nil {
+			log.Printf("failed to expire the renter tokens: %v", err)
 		}
 
 		select {
@@ -258,6 +262,14 @@ func main() {
 	}
 	defer lAPI.Close()
 	a := api.NewAPI(ctx, db, server, cfg, version)
+	// The config refuses the service in the Lite mode, so the store is the database here.
+	if pg, ok := db.(*stores.Database); ok && cfg.Service.Enabled {
+		meta := api.AppMetadata(cfg.Indexd)
+		admin := service.NewIndexd(cfg.Service.IndexdAdmin.Address, cfg.Service.IndexdAdmin.Password)
+		connector := &service.SDKConnector{Meta: meta, Seed: cfg.Indexd.SeedPhrase}
+		a.SetService(service.New(pg, admin, connector, server, cfg.Service.Share, meta.AppID))
+		log.Printf("Service: renters are connected to the share %q and billed in %s", cfg.Service.Share, cfg.Service.Currency)
+	}
 	var fileAPI, dav http.Handler
 	if cfg.Files.Enabled {
 		fh := files.New(db, server)

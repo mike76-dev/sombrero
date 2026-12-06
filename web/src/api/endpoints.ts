@@ -18,8 +18,14 @@ import type {
   ImportSummary,
   IsBannedResponse,
   OrphansResponse,
+  Plan,
   ProbeResponse,
   PublicDir,
+  Renter,
+  RenterDetail,
+  RenterRequest,
+  RenterStatus,
+  RenterSummary,
   ServerSettings,
   ServerStats,
   RecoverRequest,
@@ -176,6 +182,35 @@ export const updateWorkgroup = (id: string, publicDirs: PublicDir[]) =>
 
 export const removeWorkgroup = (id: string) =>
   request(`/workgroup/${encodeURIComponent(id)}`, { method: 'DELETE' })
+
+// Plans and renters (hosted service only)
+
+export const listPlans = () => request<Plan[]>('/plans')
+
+export const savePlan = (plan: Plan) =>
+  request<Plan>(`/plan/${encodeURIComponent(plan.key)}`, { method: 'PUT', body: plan })
+
+export const listRenters = () => request<RenterSummary[]>('/renters')
+
+export const createRenter = (body: RenterRequest) =>
+  request<Renter>('/renter', { method: 'POST', body })
+
+export const getRenter = (id: number) => request<RenterDetail>(`/renter/${id}`)
+
+export const updateRenter = (id: number, body: RenterRequest) =>
+  request<Renter>(`/renter/${id}`, { method: 'PUT', body })
+
+export const setRenterStatus = (id: number, status: RenterStatus) =>
+  request(`/renter/${id}/status`, { method: 'PUT', body: { status } })
+
+export const createRenterWorkgroup = (id: number, suffix: string, username: string, password: string) =>
+  request<WorkgroupResponse>(`/renter/${id}/workgroup`, {
+    method: 'POST',
+    body: { suffix, username, password },
+  })
+
+export const addRenterMember = (id: number, workgroup: string, username: string, password: string) =>
+  request(`/renter/${id}/member`, { method: 'POST', body: { workgroup, username, password } })
 
 // Stats
 

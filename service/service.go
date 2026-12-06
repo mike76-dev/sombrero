@@ -323,28 +323,34 @@ func (s *Service) grantShare(share stores.Share, wg stores.Workgroup, username s
 	})
 }
 
-// CloseRenter deletes the renter's accounts at the indexer, which releases their
-// pinned data, then their connect key and workgroups, and marks the renter closed.
-func (s *Service) CloseRenter(ctx context.Context, r stores.Renter) error {
+// RemoveWorkgroup deletes the workgroup's account at the indexer, which releases
+// its pinned data, and then the workgroup with its members.
+func (s *Service) RemoveWorkgroup(ctx context.Context, wg stores.Workgroup) error {
 	share, err := s.store.GetShare(s.share)
 	if err != nil {
 		return err
 	}
+	connected, appKey, err := s.store.IsConnected(wg, share)
+	if err != nil {
+		return err
+	}
+	if connected && len(appKey) > 0 {
+		if err := s.indexd.DeleteAccount(ctx, AccountOf(appKey)); err != nil && !errors.Is(err, ErrNotFound) {
+			return fmt.Errorf("failed to delete the account of %s: %w", wg.Name, err)
+		}
+	}
+	return s.store.RemoveWorkgroup(wg)
+}
+
+// CloseRenter removes the renter's workgroups with their accounts at the indexer,
+// then their connect key, and marks the renter closed.
+func (s *Service) CloseRenter(ctx context.Context, r stores.Renter) error {
 	wgs, err := s.store.RenterWorkgroups(r.ID)
 	if err != nil {
 		return err
 	}
 	for _, wg := range wgs {
-		connected, appKey, err := s.store.IsConnected(wg, share)
-		if err != nil {
-			return err
-		}
-		if connected && len(appKey) > 0 {
-			if err := s.indexd.DeleteAccount(ctx, AccountOf(appKey)); err != nil && !errors.Is(err, ErrNotFound) {
-				return fmt.Errorf("failed to delete the account of %s: %w", wg.Name, err)
-			}
-		}
-		if err := s.store.RemoveWorkgroup(wg); err != nil {
+		if err := s.RemoveWorkgroup(ctx, wg); err != nil {
 			return err
 		}
 	}

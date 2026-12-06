@@ -49,6 +49,125 @@ export interface ShareSettings {
 export interface ServerSettings {
   mode: string
   anonymous: boolean
+
+  // service is there on a server that runs the hosted service: the currency
+  // the plans are priced in and the share the renters connect to.
+  service?: ServiceSettings
+}
+
+export interface ServiceSettings {
+  currency: string
+  share: string
+}
+
+// A plan is a named quota with a monthly net price in the smallest unit of the
+// service's currency. The key names the indexd quota.
+export interface Plan {
+  key: string
+  name: string
+  quotaBytes: number
+  price: number
+  maxMembers: number
+  maxWorkgroups: number
+  active: boolean
+}
+
+export type RenterStatus =
+  | 'pending'
+  | 'awaiting_payment'
+  | 'active'
+  | 'past_due'
+  | 'restricted'
+  | 'suspended'
+  | 'closed'
+
+export interface Renter {
+  id: number
+  email: string
+  handle: string
+  emailVerifiedAt?: string
+  plan: string
+  connectKey?: string
+  status: RenterStatus
+  statusSince: string
+  billingName: string
+  billingAddress: string
+  country: string
+  taxID?: string
+  stripeCustomer?: string
+  depositAddress?: string
+  credit: number
+  termsVersion: string
+  termsAcceptedAt?: string
+  createdAt: string
+  notes?: string
+}
+
+// One entry of GET /renters: the renter with what they hold and what they owe
+// on open invoices.
+export interface RenterSummary extends Renter {
+  workgroups: number
+  members: number
+  open: number
+}
+
+export interface WorkgroupStorage {
+  used: number
+  remaining: number
+}
+
+// A renter's workgroup with its members and, where the connection answered,
+// what its account at the indexer holds.
+export interface RenterWorkgroup extends Workgroup {
+  members: string[]
+  storage?: WorkgroupStorage
+}
+
+export type InvoiceStatus = 'draft' | 'open' | 'paid' | 'overdue' | 'void' | 'refunded'
+
+// An invoice's amounts are in the smallest unit of its currency; the tax rate
+// is in hundredths of a percent.
+export interface Invoice {
+  id: number
+  number?: string
+  renter: number
+  periodStart: string
+  periodEnd: string
+  plan: string
+  planName: string
+  currency: string
+  net: number
+  taxRate: number
+  tax: number
+  creditApplied: number
+  total: number
+  taxNote?: string
+  status: InvoiceStatus
+  issuedAt?: string
+  dueAt?: string
+  paidAt?: string
+  paidVia?: string
+  paidReference?: string
+}
+
+export interface RenterDetail extends Renter {
+  planDetails: Plan
+  workgroups: RenterWorkgroup[]
+  invoices: Invoice[]
+}
+
+// What POST /renter and PUT /renter/:id take. The password is only taken on
+// creation, for a renter the operator sets up by hand.
+export interface RenterRequest {
+  email: string
+  handle: string
+  plan: string
+  billingName: string
+  billingAddress: string
+  country: string
+  taxID: string
+  notes: string
+  password?: string
 }
 
 export interface PublicDir {
