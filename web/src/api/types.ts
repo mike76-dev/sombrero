@@ -181,6 +181,8 @@ export interface Workgroup {
   uuid: string
   name?: string
   publicDirs?: PublicDir[]
+  // renter is the hosted service's renter the workgroup belongs to, if any.
+  renter?: number
 }
 
 // stores.AccessRights has no json tags, so the fields serialize

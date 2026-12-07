@@ -17,9 +17,10 @@ import {
   useApiData,
 } from '../components/common'
 import { PublicDirsEditor, cleanPublicDirs } from '../components/publicdirs'
+import { RenterFlag, useRenterHandles } from '../components/renters'
 import { IconButton } from '../icons'
 
-function WorkgroupCard({ wg, onChanged }: { wg: Workgroup; onChanged: () => void }) {
+function WorkgroupCard({ wg, renter, onChanged }: { wg: Workgroup; renter?: string; onChanged: () => void }) {
   const { run, busy, error, message } = useApiAction()
   const [publicDirs, setPublicDirs] = useState<PublicDir[]>(wg.publicDirs || [])
   const [grants, setGrants] = useState<GrantInfo[] | null>(null)
@@ -47,7 +48,7 @@ function WorkgroupCard({ wg, onChanged }: { wg: Workgroup; onChanged: () => void
     <div className="subcard">
       <div className="row row-spread">
         <div>
-          <strong>{wg.name || 'unnamed'}</strong>
+          <strong>{wg.name || 'unnamed'}</strong> <RenterFlag handle={renter} />
           <div className="mono muted">
             {wg.uuid} <CopyButton value={wg.uuid} />
           </div>
@@ -100,6 +101,7 @@ function WorkgroupCard({ wg, onChanged }: { wg: Workgroup; onChanged: () => void
 
 export function WorkgroupsPage() {
   const { data, error, busy, reload } = useApiData(() => listWorkgroups())
+  const handleOf = useRenterHandles()
   const create = useApiAction()
   const [newName, setNewName] = useState('')
   const [created, setCreated] = useState<string | null>(null)
@@ -154,7 +156,7 @@ export function WorkgroupsPage() {
           <p className="muted">No workgroups registered yet.</p>
         )}
         {workgroups.map((wg) => (
-          <WorkgroupCard key={wg.uuid} wg={wg} onChanged={reload} />
+          <WorkgroupCard key={wg.uuid} wg={wg} renter={handleOf(wg.renter)} onChanged={reload} />
         ))}
       </Card>
     </div>

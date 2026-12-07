@@ -17,9 +17,10 @@ import { Icon, IconName } from './icons'
 import { ThemeButton, useTheme } from './theme'
 
 // The pages marked service are only listed on a server that runs the hosted
-// service; they still open from a link, and say so themselves otherwise.
+// service, and the one marked selfHosted only on a server that does not: the
+// service makes what the wizard walks through. Each still opens from a link.
 const pages = {
-  wizard: { label: 'Setup wizard', icon: 'wand', component: WizardPage },
+  wizard: { label: 'Setup wizard', icon: 'wand', component: WizardPage, selfHosted: true },
   workgroups: { label: 'Workgroups', icon: 'users', component: WorkgroupsPage },
   accounts: { label: 'Accounts', icon: 'user', component: AccountsPage },
   shares: { label: 'Shares', icon: 'folder', component: SharesPage },
@@ -31,7 +32,7 @@ const pages = {
   bans: { label: 'Bans', icon: 'ban', component: BansPage },
   stats: { label: 'Stats', icon: 'chart', component: StatsPage },
   settings: { label: 'Settings', icon: 'settings', component: SettingsPage },
-} satisfies Record<string, { label: string; icon: IconName; component: () => JSX.Element; service?: boolean }>
+} satisfies Record<string, { label: string; icon: IconName; component: () => JSX.Element; service?: boolean; selfHosted?: boolean }>
 
 type PageKey = keyof typeof pages
 
@@ -45,9 +46,12 @@ export default function App() {
   const [page, setPage] = useState<PageKey>(pageFromHash)
   const Page = pages[page].component
   const { data: settings } = useApiData(() => getSettings())
-  const listed = (Object.keys(pages) as PageKey[]).filter(
-    (key) => !('service' in pages[key]) || settings?.service || page === key,
-  )
+  const service = Boolean(settings?.service)
+  const listed = (Object.keys(pages) as PageKey[]).filter((key) => {
+    if (page === key) return true
+    if ('service' in pages[key]) return service
+    return !('selfHosted' in pages[key] && service)
+  })
 
   useEffect(() => {
     window.location.hash = page

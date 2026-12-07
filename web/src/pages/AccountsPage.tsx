@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Account, Share } from '../api/types'
+import { Account, Share, Workgroup } from '../api/types'
 import {
   addAccount,
   clearAccountPolicies,
@@ -9,6 +9,7 @@ import {
   removeAccounts,
 } from '../api/endpoints'
 import { Card, ErrorBanner, Field, SuccessBanner, useApiAction } from '../components/common'
+import { RenterNote, useRenterHandles } from '../components/renters'
 import { WorkgroupSelect } from '../components/selects'
 
 function AccountRow({
@@ -91,6 +92,8 @@ function AccountRow({
 
 export function AccountsPage() {
   const [workgroup, setWorkgroup] = useState('')
+  const [selected, setSelected] = useState<Workgroup | undefined>(undefined)
+  const handleOf = useRenterHandles()
   const [accounts, setAccounts] = useState<Account[] | null>(null)
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
@@ -108,12 +111,13 @@ export function AccountsPage() {
       <Card title="Workgroup">
         <div className="row row-form">
           <Field label="Workgroup">
-            <WorkgroupSelect value={workgroup} onChange={setWorkgroup} />
+            <WorkgroupSelect value={workgroup} onChange={setWorkgroup} onSelect={setSelected} />
           </Field>
           <button className="btn btn-primary" disabled={list.busy || !workgroup} onClick={refresh}>
             List accounts
           </button>
         </div>
+        <RenterNote workgroup={selected} handle={handleOf(selected?.renter)} what="members" />
         <ErrorBanner error={list.error} />
       </Card>
 
