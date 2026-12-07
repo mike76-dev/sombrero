@@ -1,0 +1,110 @@
+.centered-card.renter-card {
+  max-width: 440px;
+}
+
+.centered-card.renter-card-wide {
+  max-width: 800px;
+}
+
+.renter-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 14px 20px;
+}
+
+.renter-span {
+  grid-column: 1 / -1;
+}
+
+.renter-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.renter-form .banner {
+  margin-top: 0;
+}
+
+.renter-form .btn-primary {
+  align-self: flex-start;
+  min-width: 160px;
+}
+
+.renter-card:not(.renter-card-wide) .renter-form .btn-primary {
+  align-self: stretch;
+}
+
+.renter-form textarea {
+  font-family: inherit;
+  font-size: inherit;
+  min-height: 72px;
+}
+
+.renter-links {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 14px;
+}
+
+@media (max-width: 720px) {
+  .renter-form .btn-primary {
+    align-self: stretch;
+  }
+
+  .renter-links > :only-child {
+    margin: 0 auto;
+  }
+}
+
+.renter-plans {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 10px;
+}
+
+.renter-plan {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 10px;
+  align-items: start;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.renter-plan:has(input:checked) {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.renter-plan input {
+  margin-top: 3px;
+  accent-color: var(--accent);
+}
+
+.renter-plan-name {
+  font-weight: 600;
+}
+
+.renter-plan-price {
+  grid-column: 2;
+  font-size: 14px;
+}
+
+.renter-plan-limits {
+  grid-column: 2;
+  font-size: 13px;
+}
+
+.renter-home {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.renter-home .table-kv {
+  width: 100%;
+}

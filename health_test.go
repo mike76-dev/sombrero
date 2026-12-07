@@ -16,7 +16,7 @@ import (
 // that what the surfaces serve is counted under their names.
 func TestHealthNeedsNoPassword(t *testing.T) {
 	a := api.NewAPI(context.Background(), healthStore{}, nil, stores.Config{Mode: stores.ModeNormal}, "1.2.3")
-	h := newHTTPHandler(context.Background(), a, nil, nil, a.Health(), "hunter2", false)
+	h := newHTTPHandler(context.Background(), a, nil, nil, nil, a.Health(), "hunter2", false)
 
 	get := func(path string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodGet, path, nil)

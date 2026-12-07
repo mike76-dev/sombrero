@@ -446,9 +446,26 @@ type ServiceConfig struct {
 	Share        string `yaml:"share"`
 	TermsVersion string `yaml:"termsVersion,omitempty"`
 
+	// Signup opens the renter area to new renters; it needs the PublicURL for the links in the mails.
+	Signup bool `yaml:"signup,omitempty"`
+
 	IndexdAdmin IndexdAdminConfig `yaml:"indexdAdmin"`
+	Mail        MailConfig        `yaml:"mail"`
 	Billing     BillingConfig     `yaml:"billing"`
 }
+
+// MailConfig is the mailbox the service sends from. With no host, the mails go
+// to the log instead, which is for trying the service out and nothing else.
+type MailConfig struct {
+	Host     string `yaml:"host,omitempty"`
+	Port     int    `yaml:"port,omitempty"`
+	User     string `yaml:"user,omitempty"`
+	Password string `yaml:"password,omitempty"`
+	From     string `yaml:"from,omitempty"`
+}
+
+// DefaultMailPort is the submission port, used where the config names none.
+const DefaultMailPort = 587
 
 // IndexdAdminConfig is where the operator's indexd answers its admin API.
 type IndexdAdminConfig struct {
@@ -621,6 +638,12 @@ func ReadConfig(dir string) (cfg Config, err error) {
 			err = fmt.Errorf("the service needs a billing currency as a three-letter ISO 4217 code, got %q", cfg.Service.Billing.Currency)
 		case cfg.Service.IndexdAdmin.Address == "":
 			err = fmt.Errorf("the service needs the address of the indexd admin API")
+		case cfg.Service.Signup && cfg.Service.PublicURL == "":
+			err = fmt.Errorf("the signup needs the service's publicURL for the links in the mails")
+		case cfg.Service.Mail.Host != "" && cfg.Service.Mail.From == "":
+			err = fmt.Errorf("the mail settings need a from address")
+		case cfg.Service.Mail.Port < 0 || cfg.Service.Mail.Port > 65535:
+			err = fmt.Errorf("the mail port must be between 1 and 65535, got %d", cfg.Service.Mail.Port)
 		default:
 			err = cfg.Service.Billing.Tax.check()
 		}

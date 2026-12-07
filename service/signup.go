@@ -1,0 +1,258 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"net/mail"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/mike76-dev/sombrero/stores"
+)
+
+var (
+	// ErrSignupClosed is returned when the service takes no new renters.
+	ErrSignupClosed = errors.New("the signup is closed")
+	// ErrHandleTaken is returned for a handle that is reserved or in use.
+	ErrHandleTaken = errors.New("this handle is taken")
+)
+
+// ValidationError says what is wrong with a signup or a password; its text is for the renter.
+type ValidationError string
+
+func (e ValidationError) Error() string { return string(e) }
+
+// The lives of the mailed tokens.
+const (
+	verifyTokenLife = 24 * time.Hour
+	resetTokenLife  = time.Hour
+)
+
+// minPasswordLength is the least a renter's password may have.
+const minPasswordLength = 8
+
+// reservedHandles are the handles no renter may take, since they name something
+// else on the server or would in a mail address.
+var reservedHandles = map[string]bool{
+	"admin": true, "api": true, "dav": true, "files": true, "mail": true, "renter": true,
+	"root": true, "sombrero": true, "support": true, "www": true,
+}
+
+// countryPattern is a two-letter country code, as the signup form sends it.
+var countryPattern = regexp.MustCompile(`^[A-Za-z]{2}$`)
+
+// SignupRequest is what a renter gives to sign up.
+type SignupRequest struct {
+	Email          string `json:"email"`
+	Password       string `json:"password"`
+	Plan           string `json:"plan"`
+	Handle         string `json:"handle"`
+	BillingName    string `json:"billingName"`
+	BillingAddress string `json:"billingAddress"`
+	Country        string `json:"country"`
+	TaxID          string `json:"taxID"`
+	AcceptTerms    bool   `json:"acceptTerms"`
+}
+
+// Plans lists the plans a renter may sign up for or move to, cheapest first.
+func (s *Service) Plans() ([]stores.Plan, error) {
+	plans, err := s.store.Plans()
+	if err != nil {
+		return nil, err
+	}
+	active := plans[:0]
+	for _, p := range plans {
+		if p.Active {
+			active = append(active, p)
+		}
+	}
+	return active, nil
+}
+
+// Signup creates the renter as pending and mails them the link that verifies
+// the address. What is wrong with the request is a ValidationError.
+func (s *Service) Signup(ctx context.Context, req SignupRequest) (stores.Renter, error) {
+	if !s.cfg.Signup {
+		return stores.Renter{}, ErrSignupClosed
+	}
+	req.Email = stores.NormalizeEmail(req.Email)
+	req.Handle = strings.ToLower(strings.TrimSpace(req.Handle))
+	req.Country = strings.ToUpper(strings.TrimSpace(req.Country))
+	req.BillingName = strings.TrimSpace(req.BillingName)
+	req.BillingAddress = strings.TrimSpace(req.BillingAddress)
+	req.TaxID = strings.TrimSpace(req.TaxID)
+
+	if a, err := mail.ParseAddress(req.Email); err != nil || a.Address != req.Email {
+		return stores.Renter{}, ValidationError("the e-mail address is not valid")
+	}
+	if err := checkPassword(req.Password); err != nil {
+		return stores.Renter{}, err
+	}
+	if plan, err := s.store.Plan(req.Plan); err != nil || !plan.Active {
+		return stores.Renter{}, ValidationError("the plan is not offered")
+	}
+	if req.BillingName == "" || req.BillingAddress == "" {
+		return stores.Renter{}, ValidationError("the billing name and address are required")
+	}
+	if !countryPattern.MatchString(req.Country) {
+		return stores.Renter{}, ValidationError("the country is required")
+	}
+	if !req.AcceptTerms {
+		return stores.Renter{}, ValidationError("the terms have to be accepted")
+	}
+	if err := s.checkHandle(req.Handle); err != nil {
+		return stores.Renter{}, err
+	}
+
+	r, err := s.store.CreateRenter(stores.Renter{
+		Email: req.Email, Handle: req.Handle, Plan: req.Plan,
+		BillingName: req.BillingName, BillingAddress: req.BillingAddress, Country: req.Country, TaxID: req.TaxID,
+		TermsVersion: s.cfg.TermsVersion, TermsAcceptedAt: time.Now(),
+	}, req.Password)
+	if err != nil {
+		return stores.Renter{}, err
+	}
+	log.Printf("Service: renter %s signed up for the plan %s", r.Handle, r.Plan)
+	if err := s.sendVerification(ctx, r); err != nil {
+		return r, err
+	}
+	return r, nil
+}
+
+// checkHandle refuses a handle that is malformed, reserved or already a name on the server.
+func (s *Service) checkHandle(handle string) error {
+	if !handlePattern.MatchString(handle) {
+		return stores.ErrInvalidHandle
+	}
+	if reservedHandles[handle] || handle == s.cfg.Share {
+		return ErrHandleTaken
+	}
+	if _, err := s.store.RenterByHandle(handle); err == nil {
+		return ErrHandleTaken
+	} else if !errors.Is(err, stores.ErrNotFound) {
+		return err
+	}
+	if wg, err := s.store.FindWorkgroupByName(handle); err != nil {
+		return err
+	} else if wg.ID != 0 {
+		return ErrHandleTaken
+	}
+	return nil
+}
+
+// handlePattern is what a handle may be, as the store has it.
+var handlePattern = regexp.MustCompile(`^[a-z0-9]{3,20}$`)
+
+// checkPassword refuses a password too short to be one.
+func checkPassword(password string) error {
+	if len(password) < minPasswordLength {
+		return ValidationError(fmt.Sprintf("the password needs at least %d characters", minPasswordLength))
+	}
+	return nil
+}
+
+// sendVerification mails the renter the link that verifies their address.
+func (s *Service) sendVerification(ctx context.Context, r stores.Renter) error {
+	token, err := s.store.CreateRenterToken(r.ID, stores.TokenVerify, verifyTokenLife)
+	if err != nil {
+		return err
+	}
+	body := fmt.Sprintf("Thank you for signing up.\n\nPlease confirm your e-mail address by opening this link within 24 hours:\n\n%s\n\nIf you did not sign up, please ignore this message.\n",
+		s.link("/renter/verify/"+token))
+	return s.mailer.Send(ctx, Message{To: r.Email, Subject: "Please confirm your e-mail address", Body: body})
+}
+
+// ResendVerification mails a renter who has not verified their address a fresh
+// link. An unknown or verified address is left alone, and not told apart.
+func (s *Service) ResendVerification(ctx context.Context, email string) error {
+	r, err := s.store.RenterByEmail(email)
+	if errors.Is(err, stores.ErrNotFound) || (err == nil && !r.EmailVerifiedAt.IsZero()) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	return s.sendVerification(ctx, r)
+}
+
+// VerifyEmail takes the token from the verification link. The first time it
+// moves the renter on to awaiting payment and issues the first invoice.
+func (s *Service) VerifyEmail(ctx context.Context, token string, now time.Time) (stores.Renter, error) {
+	r, err := s.store.ConsumeRenterToken(token, stores.TokenVerify)
+	if err != nil {
+		return stores.Renter{}, err
+	}
+	if err := s.store.VerifyRenterEmail(r.ID); err != nil {
+		return stores.Renter{}, err
+	}
+	if r.Status != stores.RenterPending {
+		return s.store.Renter(r.ID)
+	}
+	if err := s.store.SetRenterStatus(r.ID, stores.RenterAwaitingPayment); err != nil {
+		return stores.Renter{}, err
+	}
+	log.Printf("Service: renter %s verified their e-mail address", r.Handle)
+	y, m, d := now.UTC().Date()
+	inv, err := s.issueInvoice(ctx, r, time.Date(y, m, d, 0, 0, 0, 0, time.UTC), now)
+	if err != nil {
+		return stores.Renter{}, err
+	}
+	if err := s.sendInvoice(ctx, r, inv); err != nil {
+		log.Printf("Service: failed to mail the invoice %s to %s: %v", inv.Number, r.Handle, err)
+	}
+	return s.store.Renter(r.ID)
+}
+
+// sendInvoice mails the renter where to pay the invoice.
+func (s *Service) sendInvoice(ctx context.Context, r stores.Renter, inv stores.Invoice) error {
+	body := fmt.Sprintf("Your invoice %s over %s is ready.\n\nYou can view and pay it here:\n\n%s\n\nIt is due on %s.\n",
+		inv.Number, money(inv.Total, inv.Currency), s.link("/renter/invoices/"+inv.Number), inv.DueAt.UTC().Format("2 January 2006"))
+	return s.mailer.Send(ctx, Message{To: r.Email, Subject: "Invoice " + inv.Number, Body: body})
+}
+
+// RequestPasswordReset mails the renter a link to set a new password. An
+// unknown address is left alone, and not told apart.
+func (s *Service) RequestPasswordReset(ctx context.Context, email string) error {
+	r, err := s.store.RenterByEmail(email)
+	if errors.Is(err, stores.ErrNotFound) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	token, err := s.store.CreateRenterToken(r.ID, stores.TokenReset, resetTokenLife)
+	if err != nil {
+		return err
+	}
+	body := fmt.Sprintf("A new password for your renter area was requested.\n\nYou can set one by opening this link within an hour:\n\n%s\n\nIf you did not ask for it, please ignore this message; your password stays as it is.\n",
+		s.link("/renter/reset/"+token))
+	return s.mailer.Send(ctx, Message{To: r.Email, Subject: "Set a new password", Body: body})
+}
+
+// ResetPassword takes the token from the reset link and sets the password.
+func (s *Service) ResetPassword(ctx context.Context, token, password string) error {
+	if err := checkPassword(password); err != nil {
+		return err
+	}
+	r, err := s.store.ConsumeRenterToken(token, stores.TokenReset)
+	if err != nil {
+		return err
+	}
+	return s.store.SetRenterPassword(r.ID, password)
+}
+
+// Login returns the renter the credentials belong to, or stores.ErrRenterLogin.
+func (s *Service) Login(email, password string) (stores.Renter, error) {
+	return s.store.AuthenticateRenter(email, password)
+}
+
+// Renter is the renter with the ID, as the store has them now.
+func (s *Service) Renter(id int) (stores.Renter, error) {
+	return s.store.Renter(id)
+}
+
+// link is where a path of the renter area is reached from outside.
+func (s *Service) link(path string) string {
+	return strings.TrimSuffix(s.cfg.PublicURL, "/") + path
+}

@@ -516,15 +516,23 @@ func TestReadConfigServiceSection(t *testing.T) {
 		t.Errorf("an exempt rule needs no rates, got %+v, %v", cfg.Service.Billing.Tax, err)
 	}
 
+	const mail = "  mail:\n    host: smtp.example.net\n    port: 465\n    user: service@example.net\n    password: secret\n    from: service@example.net\n"
+	write("api:\n  password: hunter2\nservice:\n  enabled: true\n  signup: true\n  publicURL: https://storage.example\n  share: shared\n" + indexd + mail + "  billing:\n    currency: EUR\n" + tax)
+	if cfg, err := ReadConfig(dir); err != nil || !cfg.Service.Signup || cfg.Service.Mail.Host != "smtp.example.net" || cfg.Service.Mail.Port != 465 || cfg.Service.Mail.From != "service@example.net" {
+		t.Errorf("want the signup and the mail settings read, got %+v, %v", cfg.Service, err)
+	}
+
 	for name, body := range map[string]string{
-		"the Lite mode":  "mode: lite\napi:\n  password: hunter2\n" + service,
-		"no share":       "api:\n  password: hunter2\nservice:\n  enabled: true\n" + indexd + "  billing:\n    currency: EUR\n" + tax,
-		"no currency":    "api:\n  password: hunter2\nservice:\n  enabled: true\n  share: shared\n" + indexd + "  billing:\n" + tax,
-		"a bad currency": "api:\n  password: hunter2\nservice:\n  enabled: true\n  share: shared\n" + indexd + "  billing:\n    currency: euro\n" + tax,
-		"no indexd":      "api:\n  password: hunter2\nservice:\n  enabled: true\n  share: shared\n  billing:\n    currency: EUR\n" + tax,
-		"no home rate":   "api:\n  password: hunter2\nservice:\n  enabled: true\n  share: shared\n" + indexd + "  billing:\n    currency: EUR\n    tax:\n      home: DE\n      rates:\n        AT: 20\n",
-		"no tax rule":    "api:\n  password: hunter2\nservice:\n  enabled: true\n  share: shared\n" + indexd + "  billing:\n    currency: EUR\n",
-		"a bad period":   "api:\n  password: hunter2\nservice:\n  enabled: true\n  share: shared\n" + indexd + "  billing:\n    currency: EUR\n    grace: soon\n" + tax,
+		"the Lite mode":               "mode: lite\napi:\n  password: hunter2\n" + service,
+		"no share":                    "api:\n  password: hunter2\nservice:\n  enabled: true\n" + indexd + "  billing:\n    currency: EUR\n" + tax,
+		"no currency":                 "api:\n  password: hunter2\nservice:\n  enabled: true\n  share: shared\n" + indexd + "  billing:\n" + tax,
+		"a bad currency":              "api:\n  password: hunter2\nservice:\n  enabled: true\n  share: shared\n" + indexd + "  billing:\n    currency: euro\n" + tax,
+		"no indexd":                   "api:\n  password: hunter2\nservice:\n  enabled: true\n  share: shared\n  billing:\n    currency: EUR\n" + tax,
+		"no home rate":                "api:\n  password: hunter2\nservice:\n  enabled: true\n  share: shared\n" + indexd + "  billing:\n    currency: EUR\n    tax:\n      home: DE\n      rates:\n        AT: 20\n",
+		"no tax rule":                 "api:\n  password: hunter2\nservice:\n  enabled: true\n  share: shared\n" + indexd + "  billing:\n    currency: EUR\n",
+		"a bad period":                "api:\n  password: hunter2\nservice:\n  enabled: true\n  share: shared\n" + indexd + "  billing:\n    currency: EUR\n    grace: soon\n" + tax,
+		"signup without a public URL": "api:\n  password: hunter2\nservice:\n  enabled: true\n  signup: true\n  share: shared\n" + indexd + "  billing:\n    currency: EUR\n" + tax,
+		"mail without a from address": "api:\n  password: hunter2\nservice:\n  enabled: true\n  share: shared\n" + indexd + "  mail:\n    host: smtp.example.net\n  billing:\n    currency: EUR\n" + tax,
 	} {
 		write(body)
 		if _, err := ReadConfig(dir); err == nil {

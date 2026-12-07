@@ -58,12 +58,18 @@ type Service struct {
 	offers  Offers
 	cfg     stores.ServiceConfig
 	appID   types.Hash256
+	mailer  Mailer
 }
 
 // New returns a service on the store and the indexd admin API, connecting the
 // renters' workgroups to the configured share as the app with the ID. offers may be nil.
 func New(store *stores.Database, indexd Admin, connector Connector, offers Offers, cfg stores.ServiceConfig, appID types.Hash256) *Service {
-	return &Service{store: store, indexd: indexd, connect: connector, offers: offers, cfg: cfg, appID: appID}
+	return &Service{store: store, indexd: indexd, connect: connector, offers: offers, cfg: cfg, appID: appID, mailer: NewMailer(cfg.Mail)}
+}
+
+// SetMailer replaces how the mails go out.
+func (s *Service) SetMailer(m Mailer) {
+	s.mailer = m
 }
 
 // SDKConnector connects with the siastorage SDK.

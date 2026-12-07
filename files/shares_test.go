@@ -42,12 +42,12 @@ type mockClient struct {
 	storage    func() (client.StorageInfo, error)
 	restricted bool
 	startErr   error
-	writeErr  error
-	finishErr error
-	started   []string
-	written   []sentPart
-	finished  []api.MultipartCompletedPart
-	aborted   []string
+	writeErr   error
+	finishErr  error
+	started    []string
+	written    []sentPart
+	finished   []api.MultipartCompletedPart
+	aborted    []string
 
 	// The housekeeping hooks and what the client was asked to do.
 	mkdirErr  error

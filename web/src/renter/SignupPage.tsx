@@ -1,0 +1,170 @@
+import { FormEvent, useEffect, useMemo, useRef, useState } from 'react'
+import { Settings, describe, signup } from './api'
+import { countries } from '../countries'
+import { formatBytes, formatMoney } from '../format'
+import { href, pathFor } from './route'
+
+export function SignupPage({ config }: { config: Settings }) {
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const [repeat, setRepeat] = useState('')
+  const [plan, setPlan] = useState(config.plans[0]?.key ?? '')
+  const [handle, setHandle] = useState('')
+  const [billingName, setBillingName] = useState('')
+  const [billingAddress, setBillingAddress] = useState('')
+  const [country, setCountry] = useState('')
+  const [taxID, setTaxID] = useState('')
+  const [accepted, setAccepted] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [done, setDone] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const list = useMemo(countries, [])
+
+  if (!config.signup) {
+    return (
+      <div className="renter-form">
+        <p>This service takes no new renters at the moment.</p>
+        <div className="renter-links">
+          <a {...href({ page: 'login' })}>Log in</a>
+        </div>
+      </div>
+    )
+  }
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault()
+    if (password !== repeat) {
+      setError('The passwords do not match.')
+      return
+    }
+    setBusy(true)
+    setError(null)
+    try {
+      await signup({ email: email.trim(), password, plan, handle: handle.trim(), billingName: billingName.trim(), billingAddress: billingAddress.trim(), country, taxID: taxID.trim(), acceptTerms: accepted })
+      setDone(true)
+    } catch (err) {
+      setError(describe(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (done) {
+    return (
+      <div className="renter-form">
+        <div className="banner banner-success">Thank you. A message with a confirmation link is on its way to {email.trim()}. The link is good for 24 hours.</div>
+        <p className="muted">After the confirmation you receive your first invoice. The subscription starts once it is paid.</p>
+      </div>
+    )
+  }
+
+  // The browser reports what is missing or malformed on submit; the two checks
+  // it cannot make on its own are handed to it as custom validity.
+  const short = password !== '' && password.length < 8
+  const mismatch = repeat !== '' && repeat !== password
+  const badHandle = handle !== '' && !/^[a-z0-9]{3,20}$/.test(handle)
+  const passwordRef = useRef<HTMLInputElement>(null)
+  const repeatRef = useRef<HTMLInputElement>(null)
+  const handleRef = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    passwordRef.current?.setCustomValidity(short ? 'The password needs at least 8 characters.' : '')
+    repeatRef.current?.setCustomValidity(mismatch ? 'The passwords do not match.' : '')
+    handleRef.current?.setCustomValidity(badHandle ? 'A handle is 3 to 20 lower-case letters and digits.' : '')
+  }, [short, mismatch, badHandle])
+
+  return (
+    <form className="renter-form" onSubmit={submit}>
+      <p className="muted">Sign up for a subscription. The first month is invoiced after the e-mail address is confirmed and the subscription starts once the invoice is paid.</p>
+
+      <div className="field">
+        <span className="field-label">Plan</span>
+        <div className="renter-plans">
+          {config.plans.map((p) => (
+            <label key={p.key} className="renter-plan">
+              <input type="radio" name="plan" value={p.key} checked={plan === p.key} onChange={() => setPlan(p.key)} />
+              <span className="renter-plan-name">{p.name}</span>
+              <span className="renter-plan-price">{formatMoney(p.price, config.currency)} per month</span>
+              <span className="renter-plan-limits muted">
+                {formatBytes(p.quotaBytes)}, {p.maxWorkgroups === 1 ? 'one workgroup' : `up to ${p.maxWorkgroups} workgroups`}, {p.maxMembers === 1 ? 'one member' : `up to ${p.maxMembers} members`}
+              </span>
+            </label>
+          ))}
+        </div>
+      </div>
+
+      <div className="renter-grid">
+        <label className="field">
+          <span className="field-label">E-mail address</span>
+          <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" required />
+          <span className="muted field-hint">Your login to the renter area; invoices are sent to it.</span>
+        </label>
+        <label className="field">
+          <span className="field-label">Handle</span>
+          <input ref={handleRef} type="text" value={handle} onChange={(e) => setHandle(e.target.value.toLowerCase())} autoComplete="off" aria-invalid={badHandle || undefined} required />
+          {badHandle ? (
+            <span className="field-error">3 to 20 lower-case letters and digits.</span>
+          ) : (
+            <span className="muted field-hint">3 to 20 lower-case letters and digits. Your workgroups are named after it, and your members log in with it.</span>
+          )}
+        </label>
+        <label className="field">
+          <span className="field-label">Password</span>
+          <input ref={passwordRef} type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" aria-invalid={short || undefined} required />
+          <span className={short ? 'field-error' : 'muted field-hint'}>At least 8 characters.</span>
+        </label>
+        <label className="field">
+          <span className="field-label">Repeat the password</span>
+          <input ref={repeatRef} type="password" value={repeat} onChange={(e) => setRepeat(e.target.value)} autoComplete="new-password" aria-invalid={mismatch || undefined} required />
+          {mismatch && <span className="field-error">The passwords do not match.</span>}
+        </label>
+      </div>
+
+      <div className="renter-grid">
+        <label className="field">
+          <span className="field-label">Billing name</span>
+          <input type="text" value={billingName} onChange={(e) => setBillingName(e.target.value)} autoComplete="organization" required />
+          <span className="muted field-hint">The person or company the invoices are made out to.</span>
+        </label>
+        <label className="field">
+          <span className="field-label">Country</span>
+          <select value={country} onChange={(e) => setCountry(e.target.value)} autoComplete="country" required>
+            <option value="">Select a country</option>
+            {list.map((c) => (
+              <option key={c.code} value={c.code}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="field">
+          <span className="field-label">Billing address</span>
+          <textarea value={billingAddress} onChange={(e) => setBillingAddress(e.target.value)} autoComplete="street-address" rows={3} required />
+        </label>
+        <label className="field">
+          <span className="field-label">Tax ID</span>
+          <input type="text" value={taxID} onChange={(e) => setTaxID(e.target.value)} autoComplete="off" />
+          <span className="muted field-hint">For businesses; leave it empty otherwise.</span>
+        </label>
+      </div>
+
+      <label className="checkbox">
+        <input type="checkbox" checked={accepted} onChange={(e) => setAccepted(e.target.checked)} required />
+        <span>
+          I accept the{' '}
+          <a href={pathFor({ page: 'terms' })} target="_blank" rel="noopener">
+            terms of service
+          </a>
+          {config.termsVersion ? ` (version ${config.termsVersion})` : ''}.
+        </span>
+      </label>
+
+      {error && <div className="banner banner-error">{error}</div>}
+      <button className="btn btn-primary" type="submit" disabled={busy}>
+        Sign up
+      </button>
+      <div className="renter-links">
+        <a {...href({ page: 'login' })}>Log in instead</a>
+      </div>
+    </form>
+  )
+}

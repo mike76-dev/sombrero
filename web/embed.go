@@ -30,8 +30,11 @@ served under /api.
 `
 
 // adminRoot is where the administration lives, as a single-page app of its own
-// below the root.
-const adminRoot = "admin/"
+// below the root, and renterRoot the renter area of the hosted service.
+const (
+	adminRoot  = "admin/"
+	renterRoot = "renter/"
+)
 
 // Handler returns an http.Handler that serves the web UI. The handler is
 // meant to be mounted at the root, below the API: it serves no secrets, so
@@ -73,8 +76,10 @@ func handler(assets fs.FS) http.Handler {
 			// show, so that a deep link survives a page reload.
 			req = req.Clone(req.Context())
 			req.URL.Path = "/"
-			if strings.HasPrefix(name, adminRoot) {
-				req.URL.Path = "/" + adminRoot
+			for _, root := range []string{adminRoot, renterRoot} {
+				if strings.HasPrefix(name, root) {
+					req.URL.Path = "/" + root
+				}
 			}
 			files.ServeHTTP(w, req)
 			return

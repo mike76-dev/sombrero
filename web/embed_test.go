@@ -12,6 +12,7 @@ func built() fstest.MapFS {
 	return fstest.MapFS{
 		"index.html":              {Data: []byte("<!doctype html><title>Sombrero</title>")},
 		"admin/index.html":        {Data: []byte("<!doctype html><title>Administration</title>")},
+		"renter/index.html":       {Data: []byte("<!doctype html><title>Renter area</title>")},
 		"favicon.svg":             {Data: []byte("<svg/>")},
 		"assets/index-abc123.js":  {Data: []byte("console.log(1)")},
 		"assets/index-abc123.css": {Data: []byte("body{}")},
@@ -72,6 +73,12 @@ func TestHandlerFallsBackToIndex(t *testing.T) {
 		}
 		if !strings.Contains(w.Body.String(), "Administration") {
 			t.Errorf("%s: want the administration's index, got %q", path, w.Body.String())
+		}
+	}
+	for _, path := range []string{"/renter/signup", "/renter/verify/abc123", "/renter/invoices/2027-00001"} {
+		w := get(h, path)
+		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Renter area") {
+			t.Errorf("%s: want the renter area's index, got %d %q", path, w.Code, w.Body.String())
 		}
 	}
 
