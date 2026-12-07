@@ -519,6 +519,26 @@ type IndexdClient struct {
 
 	// backlog holds writes back while too much is waiting to be uploaded; nil means no limit.
 	backlog *Backlog
+
+	// restriction remembers whether the workgroup's renter may write at all.
+	restriction restriction
+}
+
+// Restricted implements Restricter: whether the workgroup's renter is held to reading.
+func (ic *IndexdClient) Restricted(ctx context.Context) (bool, error) {
+	return ic.restriction.get(func() (bool, error) { return ic.db.WorkgroupRestricted(ic.workgroup) })
+}
+
+// refuseRestricted fails a write for a renter held to reading.
+func (ic *IndexdClient) refuseRestricted(ctx context.Context) error {
+	restricted, err := ic.Restricted(ctx)
+	if err != nil {
+		return fmt.Errorf("couldn't check the renter's standing: %w", err)
+	}
+	if restricted {
+		return ErrRestricted
+	}
+	return nil
 }
 
 // Backlog returns how much all shares keep buffered, and the limit.
@@ -1134,6 +1154,9 @@ func (ic *IndexdClient) StartUpload(ctx context.Context, acc stores.Account, pat
 	if strings.HasSuffix(path, ":Zone.Identifier") { // Don't upload Windows' zone identifier files
 		return
 	}
+	if err := ic.refuseRestricted(ctx); err != nil {
+		return "", err
+	}
 
 	uploadID, err = ic.db.CreateUpload(acc, ic.share, path)
 	if err == nil {
@@ -1224,6 +1247,9 @@ func (ic *IndexdClient) Write(ctx context.Context, r io.Reader, path string, upl
 	}
 	if uint64(len(buf)) != length {
 		return "", fmt.Errorf("short read: expected %d bytes, got %d", length, len(buf))
+	}
+	if err := ic.refuseRestricted(ctx); err != nil {
+		return "", err
 	}
 
 	if ic.backlog != nil {

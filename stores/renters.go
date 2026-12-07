@@ -346,6 +346,26 @@ func (db *Database) RenterMemberCount(id int) (n int, err error) {
 	return
 }
 
+// WorkgroupRestricted reports whether the workgroup belongs to a renter whose
+// writes are refused: one restricted or suspended. A self-hosted workgroup never is.
+func (db *Database) WorkgroupRestricted(workgroup int) (restricted bool, err error) {
+	err = db.txn(func(ctx context.Context, tx pgx.Tx) error {
+		const query = `
+			SELECT r.status IN ($2, $3) FROM workgroups w
+			JOIN renters r ON r.id = w.renter
+			WHERE w.id = $1
+		`
+		err := tx.QueryRow(ctx, query, workgroup, RenterRestricted, RenterSuspended).Scan(&restricted)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		} else if err != nil {
+			return fmt.Errorf("failed to check the workgroup's renter: %w", err)
+		}
+		return nil
+	})
+	return
+}
+
 // SetRenterStatus moves the renter to the status, dating the move unless the
 // renter is there already.
 func (db *Database) SetRenterStatus(id int, status RenterStatus) error {

@@ -175,11 +175,17 @@ func (rs *rentingStore) setInvoice(inv stores.Invoice) {
 
 // fakeService records what the API asks of the service and answers from the store.
 type fakeService struct {
-	rs      *rentingStore
-	saved   []stores.Plan
-	closed  []int
-	removed []string
-	fail    error
+	rs       *rentingStore
+	saved    []stores.Plan
+	statuses []stores.RenterStatus
+	closed   []int
+	removed  []string
+	fail     error
+}
+
+func (f *fakeService) SetRenterStatus(_ context.Context, r stores.Renter, status stores.RenterStatus) error {
+	f.statuses = append(f.statuses, status)
+	return f.rs.SetRenterStatus(r.ID, status)
 }
 
 func (f *fakeService) SavePlan(_ context.Context, plan stores.Plan) error {
@@ -437,6 +443,9 @@ func TestRenterStatus(t *testing.T) {
 	}
 	if code := status("suspended"); code != http.StatusNoContent || rs.renters[1].Status != stores.RenterSuspended {
 		t.Errorf("suspend: want 204 and suspended, got %d, %s", code, rs.renters[1].Status)
+	}
+	if len(svc.statuses) != 2 {
+		t.Errorf("want both moves through the service, got %v", svc.statuses)
 	}
 	if code := status("closed"); code != http.StatusNoContent || len(svc.closed) != 1 || rs.renters[1].Status != stores.RenterClosed {
 		t.Errorf("close: want 204 through the service, got %d, %v, %s", code, svc.closed, rs.renters[1].Status)

@@ -63,6 +63,10 @@ func handler(assets fs.FS) http.Handler {
 			name = "index.html"
 		}
 
+		// The pages name the assets of one build, so a page kept past an
+		// upgrade would show the old UI; every page is asked for anew.
+		w.Header().Set("Cache-Control", "no-cache")
+
 		if _, err := fs.Stat(assets, name); err != nil {
 			// A route within a single-page app rather than a file on disk:
 			// hand it the app's index and let the app work out what to

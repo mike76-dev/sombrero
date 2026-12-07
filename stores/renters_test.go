@@ -197,6 +197,47 @@ func TestRenters(t *testing.T) {
 	}
 }
 
+// TestWorkgroupRestricted verifies that only the workgroups of a restricted or
+// suspended renter refuse writes, and a self-hosted one never does.
+func TestWorkgroupRestricted(t *testing.T) {
+	db := NewTestStore(t, context.Background())
+	defer db.Close()
+
+	addPlan(t, db, "team", 2900)
+	r := addRenter(t, db, "alice@example.com", "acme", "team")
+	acme, selfHosted := Workgroup{UUID: uuid.New(), Name: "acme", Renter: r.ID}, Workgroup{UUID: uuid.New(), Name: "self-hosted"}
+	for _, wg := range []Workgroup{acme, selfHosted} {
+		if err := db.AddWorkgroup(wg); err != nil {
+			t.Fatalf("AddWorkgroup(%s): %v", wg.Name, err)
+		}
+	}
+	id := func(name string) int {
+		wg, err := db.FindWorkgroupByName(name)
+		if err != nil {
+			t.Fatalf("FindWorkgroupByName(%s): %v", name, err)
+		}
+		return wg.ID
+	}
+
+	for _, tt := range []struct {
+		status RenterStatus
+		want   bool
+	}{{RenterActive, false}, {RenterPastDue, false}, {RenterRestricted, true}, {RenterSuspended, true}} {
+		if err := db.SetRenterStatus(r.ID, tt.status); err != nil {
+			t.Fatalf("SetRenterStatus(%s): %v", tt.status, err)
+		}
+		if got, err := db.WorkgroupRestricted(id("acme")); err != nil || got != tt.want {
+			t.Errorf("%s: want %v, got %v, %v", tt.status, tt.want, got, err)
+		}
+	}
+	if got, err := db.WorkgroupRestricted(id("self-hosted")); err != nil || got {
+		t.Errorf("a self-hosted workgroup: want false, got %v, %v", got, err)
+	}
+	if got, err := db.WorkgroupRestricted(999); err != nil || got {
+		t.Errorf("no workgroup: want false, got %v, %v", got, err)
+	}
+}
+
 // TestRenterPasswords verifies that a renter logs in with the e-mail in any case and the
 // password, that a wrong password, unknown address or missing password does not, and resets.
 func TestRenterPasswords(t *testing.T) {

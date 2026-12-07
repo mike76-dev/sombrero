@@ -39,8 +39,9 @@ type mockClient struct {
 	reads      [][2]uint64
 
 	// The upload hooks and what the client saw of one.
-	storage   func() (client.StorageInfo, error)
-	startErr  error
+	storage    func() (client.StorageInfo, error)
+	restricted bool
+	startErr   error
 	writeErr  error
 	finishErr error
 	started   []string
@@ -240,6 +241,10 @@ func (m *mockClient) Storage(context.Context) (client.StorageInfo, error) {
 		return client.StorageInfo{}, errors.New("storage unknown")
 	}
 	return m.storage()
+}
+
+func (m *mockClient) Restricted(context.Context) (bool, error) {
+	return m.restricted, nil
 }
 
 func (m *mockClient) StartUpload(_ context.Context, _ stores.Account, p string) (string, error) {

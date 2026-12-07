@@ -84,6 +84,38 @@ func TestDAVUploadRefusedByQuota(t *testing.T) {
 	}
 }
 
+// TestUploadRefusedWhenRestricted verifies the 507 for a restricted renter on the
+// file API and over WebDAV, before the body is read and for a write refused midway.
+func TestUploadRefusedWhenRestricted(t *testing.T) {
+	mc := quotaClient(1 << 30)
+	mc.restricted = true
+	h, w := loggedIn(t, &mockStore{}, &mockServer{client: mc, partSize: 100}, "alice", "hunter2")
+	if r := upload(h, w, "path=/x.txt", []byte("x")); r.Code != http.StatusInsufficientStorage {
+		t.Errorf("file API: want %d, got %d (%s)", http.StatusInsufficientStorage, r.Code, r.Body.String())
+	}
+	dh := New(&mockStore{}, &mockServer{client: mc, partSize: 64}).DAV()
+	if w := davBody(dh, http.MethodPut, "/dav/docs/Projects/x.txt", []byte("x"), nil); w.Code != http.StatusInsufficientStorage {
+		t.Errorf("WebDAV: want %d, got %d (%s)", http.StatusInsufficientStorage, w.Code, w.Body.String())
+	}
+	if len(mc.started) != 0 {
+		t.Errorf("want nothing started for a restricted renter, got %v", mc.started)
+	}
+
+	midway := quotaClient(1 << 30)
+	midway.writeErr = client.ErrRestricted
+	mh, mw := loggedIn(t, &mockStore{}, &mockServer{client: midway, partSize: 100}, "alice", "hunter2")
+	if r := upload(mh, mw, "path=/x.txt", []byte("x")); r.Code != http.StatusInsufficientStorage {
+		t.Errorf("file API, refused midway: want %d, got %d (%s)", http.StatusInsufficientStorage, r.Code, r.Body.String())
+	}
+	mdh := New(&mockStore{}, &mockServer{client: midway, partSize: 64}).DAV()
+	if w := davBody(mdh, http.MethodPut, "/dav/docs/Projects/x.txt", bytes.Repeat([]byte("x"), 100), nil); w.Code != http.StatusInsufficientStorage {
+		t.Errorf("WebDAV, refused midway: want %d, got %d (%s)", http.StatusInsufficientStorage, w.Code, w.Body.String())
+	}
+	if len(midway.aborted) != 2 {
+		t.Errorf("want both uploads aborted, got %v", midway.aborted)
+	}
+}
+
 // TestSharesReportStorage verifies that an indexd share lists the three numbers
 // of the workgroup's quota and the room left, and a renterd share none.
 func TestSharesReportStorage(t *testing.T) {

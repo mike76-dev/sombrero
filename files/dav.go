@@ -54,17 +54,24 @@ func (h *Handler) DAV() http.Handler {
 		}
 		ctx := context.WithValue(req.Context(), davSession{}, s)
 
-		// A file the quota has no room for is refused before its body is read.
-		if req.Method == http.MethodPut && req.ContentLength > 0 {
+		// A file the quota has no room for, or that a restricted renter sends,
+		// is refused before its body is read.
+		if req.Method == http.MethodPut {
 			fs := davFS{h: h}
-			if p, err := fs.placeOf(ctx, strings.TrimPrefix(req.URL.Path, davPrefix)); err == nil && p.client != nil && insufficientStorage(ctx, p.client, req.ContentLength) {
-				writeError(w, "insufficient storage: the file is larger than the space left on the share", http.StatusInsufficientStorage)
-				return
+			if p, err := fs.placeOf(ctx, strings.TrimPrefix(req.URL.Path, davPrefix)); err == nil && p.client != nil {
+				if insufficientStorage(ctx, p.client, req.ContentLength) {
+					writeError(w, "insufficient storage: the file is larger than the space left on the share", http.StatusInsufficientStorage)
+					return
+				}
+				if restricted(ctx, p.client) {
+					writeError(w, writesRestricted.message, writesRestricted.code)
+					return
+				}
 			}
 		}
 
-		// The library answers every failed write with 405; the one the buffer
-		// cap caused is told apart here and answered as what it is.
+		// The library answers every failed write with 405; the one the backend
+		// refused is told apart here and answered as what it is.
 		outcome := &davOutcome{}
 		ctx = context.WithValue(ctx, davOutcome{}, outcome)
 		wd.ServeHTTP(&davStatus{ResponseWriter: w, outcome: outcome}, req.WithContext(ctx))
@@ -77,7 +84,7 @@ type davOutcome struct {
 	err error
 }
 
-// davStatus rewrites the status of a write the buffer cap refused.
+// davStatus rewrites the status of a write the backend refused.
 type davStatus struct {
 	http.ResponseWriter
 	outcome *davOutcome
@@ -85,11 +92,13 @@ type davStatus struct {
 }
 
 func (d *davStatus) WriteHeader(code int) {
-	if code == http.StatusMethodNotAllowed && errors.Is(d.outcome.err, client.ErrBacklogFull) {
-		d.rewrote = true
-		d.ResponseWriter.WriteHeader(http.StatusInsufficientStorage)
-		d.ResponseWriter.Write([]byte(backlogFull.message))
-		return
+	if code == http.StatusMethodNotAllowed {
+		if f := refusedStore(d.outcome.err); f != nil {
+			d.rewrote = true
+			d.ResponseWriter.WriteHeader(f.code)
+			d.ResponseWriter.Write([]byte(f.message))
+			return
+		}
 	}
 	d.ResponseWriter.WriteHeader(code)
 }

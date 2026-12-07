@@ -46,6 +46,7 @@ type RenterService interface {
 	CreateWorkgroup(ctx context.Context, r stores.Renter, suffix, username, password string) (stores.Workgroup, error)
 	AddMember(r stores.Renter, wg stores.Workgroup, username, password string) error
 	RemoveWorkgroup(ctx context.Context, wg stores.Workgroup) error
+	SetRenterStatus(ctx context.Context, r stores.Renter, status stores.RenterStatus) error
 	CloseRenter(ctx context.Context, r stores.Renter) error
 
 	IssueNextInvoice(ctx context.Context, r stores.Renter, now time.Time) (stores.Invoice, error)
@@ -454,7 +455,7 @@ func (api *API) renterStatusHandlerPUT(w http.ResponseWriter, req *http.Request,
 	if body.Status == stores.RenterClosed {
 		err = api.service.CloseRenter(req.Context(), r)
 	} else {
-		err = rs.SetRenterStatus(r.ID, body.Status)
+		err = api.service.SetRenterStatus(req.Context(), r, body.Status)
 	}
 	if err != nil {
 		writeServiceError(w, err)

@@ -90,8 +90,10 @@ func TestHandlerCachesAssets(t *testing.T) {
 	if got := get(h, "/assets/index-abc123.js").Header().Get("Cache-Control"); !strings.Contains(got, "immutable") {
 		t.Errorf("an asset: want an immutable Cache-Control, got %q", got)
 	}
-	if got := get(h, "/").Header().Get("Cache-Control"); strings.Contains(got, "immutable") {
-		t.Errorf("the index: want it left uncached, got %q", got)
+	for _, p := range []string{"/", "/admin/renters"} {
+		if got := get(h, p).Header().Get("Cache-Control"); got != "no-cache" {
+			t.Errorf("%s: want the page asked for anew, got %q", p, got)
+		}
 	}
 }
 

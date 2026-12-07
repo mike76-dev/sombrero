@@ -116,6 +116,12 @@ func (s *Service) reconcile(ctx context.Context, r stores.Renter, invoices []sto
 }
 
 // setStatus moves the renter to the status and tells their workgroups' feeds.
+// SetRenterStatus moves the renter by the operator's hand, recorded like a move of the ladder's.
+func (s *Service) SetRenterStatus(ctx context.Context, r stores.Renter, status stores.RenterStatus) error {
+	_, err := s.setStatus(ctx, r, status)
+	return err
+}
+
 func (s *Service) setStatus(ctx context.Context, r stores.Renter, status stores.RenterStatus) (stores.Renter, error) {
 	if err := s.store.SetRenterStatus(r.ID, status); err != nil {
 		return r, err

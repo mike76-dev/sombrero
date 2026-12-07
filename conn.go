@@ -1945,7 +1945,7 @@ func (c *connection) processRequest(req *smb2.Request) (smb2.GenericResponse, *s
 				if errors.Is(err, errFileDeleted) {
 					status = smb2.STATUS_DELETE_PENDING
 				} else {
-					if errors.Is(err, client.ErrBacklogFull) {
+					if errors.Is(err, client.ErrBacklogFull) || errors.Is(err, client.ErrRestricted) {
 						status = smb2.STATUS_DISK_FULL
 					}
 					op.file.failUpload(err)
@@ -2855,6 +2855,15 @@ func (c *connection) processRequest(req *smb2.Request) (smb2.GenericResponse, *s
 					log.Println("Error getting storage info:", err)
 					resp := smb2.NewErrorResponse(qir, smb2.STATUS_INSUFFICIENT_RESOURCES, 0, nil)
 					return resp, ss, nil
+				}
+
+				// A restricted renter's share is a full one, its size unchanged, which is what
+				// has the client refuse the copy itself rather than fail on its first write.
+				if r, ok := tc.client.(client.Restricter); ok {
+					if restricted, err := r.Restricted(op.ctx); err == nil && restricted {
+						si.UsedStorage += si.RemainingStorage
+						si.RemainingStorage = 0
+					}
 				}
 
 				if qir.FileInfoClass() == smb2.FileFsSizeInformation {
