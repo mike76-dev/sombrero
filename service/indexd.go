@@ -24,6 +24,9 @@ var (
 	ErrNotFound = errors.New("not found on the indexer")
 	// ErrIndexd is in every error of a request the indexd admin API did not answer well.
 	ErrIndexd = errors.New("indexd admin API")
+	// ErrKeyInUse is returned when a connect key cannot be deleted yet: an account
+	// of it, deleted but not pruned by the indexer, remains.
+	ErrKeyInUse = errors.New("the connect key is still in use at the indexer")
 )
 
 // Admin is what the service asks of the operator's indexd; Indexd is the real one.
@@ -91,6 +94,8 @@ func (c *Indexd) call(ctx context.Context, method, path string, body, out any) e
 	switch {
 	case resp.StatusCode == http.StatusNotFound:
 		return fmt.Errorf("%w: %s", ErrNotFound, strings.TrimSpace(string(data)))
+	case resp.StatusCode == http.StatusInternalServerError && bytes.Contains(data, []byte("key in use")):
+		return fmt.Errorf("%w: %s", ErrKeyInUse, strings.TrimSpace(string(data)))
 	case resp.StatusCode < 200 || resp.StatusCode > 299:
 		return fmt.Errorf("%w: %s: %s", ErrIndexd, resp.Status, strings.TrimSpace(string(data)))
 	case out != nil && len(bytes.TrimSpace(data)) > 0:

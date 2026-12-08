@@ -58,8 +58,18 @@ func (s *Service) Bill(ctx context.Context, now time.Time) error {
 	return first
 }
 
-// billRenter is Bill for one renter.
+// billRenter is Bill for one renter; for a closed one it is the deletion of the
+// connect key the indexer refused at the closing, until the indexer takes it.
 func (s *Service) billRenter(ctx context.Context, r stores.Renter, now time.Time) error {
+	if r.Status == stores.RenterClosed {
+		if r.ConnectKey == "" {
+			return nil
+		}
+		if err := s.deleteConnectKey(ctx, r); err != nil && !errors.Is(err, ErrKeyInUse) {
+			return err
+		}
+		return nil
+	}
 	invoices, err := s.store.Invoices(r.ID)
 	if err != nil {
 		return err

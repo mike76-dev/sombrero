@@ -435,9 +435,23 @@ func (s *Service) CloseRenter(ctx context.Context, r stores.Renter) error {
 		}
 	}
 	if r.ConnectKey != "" {
-		if err := s.indexd.DeleteConnectKey(ctx, r.ConnectKey); err != nil && !errors.Is(err, ErrNotFound) {
-			return fmt.Errorf("failed to delete the connect key: %w", err)
+		if err := s.deleteConnectKey(ctx, r); errors.Is(err, ErrKeyInUse) {
+			log.Printf("Service: the connect key of %s is in use at the indexer still and is deleted later", r.Handle)
+		} else if err != nil {
+			return err
 		}
 	}
 	return s.store.SetRenterStatus(r.ID, stores.RenterClosed)
+}
+
+// deleteConnectKey removes the renter's connect key at the indexer and from the
+// record. The indexer refuses with ErrKeyInUse while an account of the key, deleted
+// but not pruned yet, remains; the key then stays on the record for a later try.
+func (s *Service) deleteConnectKey(ctx context.Context, r stores.Renter) error {
+	if err := s.indexd.DeleteConnectKey(ctx, r.ConnectKey); errors.Is(err, ErrKeyInUse) {
+		return err
+	} else if err != nil && !errors.Is(err, ErrNotFound) {
+		return fmt.Errorf("failed to delete the connect key: %w", err)
+	}
+	return s.store.SetRenterConnectKey(r.ID, "")
 }

@@ -21,6 +21,7 @@ type fakeAdmin struct {
 	preAuth     []accounts.PreAuthorizedKeyRequest
 	deleted     []proto.Account
 	fail        error
+	keysInUse   bool // the indexer has not pruned the deleted accounts yet
 }
 
 func newFakeAdmin() *fakeAdmin {
@@ -79,6 +80,9 @@ func (f *fakeAdmin) UpdateConnectKey(_ context.Context, req accounts.AppConnectK
 func (f *fakeAdmin) DeleteConnectKey(_ context.Context, key string) error {
 	if _, ok := f.connectKeys[key]; !ok {
 		return ErrNotFound
+	}
+	if f.keysInUse {
+		return ErrKeyInUse
 	}
 	delete(f.connectKeys, key)
 	return nil
@@ -400,8 +404,45 @@ func TestCloseRenter(t *testing.T) {
 	if wgs, err := db.RenterWorkgroups(r.ID); err != nil || len(wgs) != 0 {
 		t.Errorf("want the workgroups gone, got %+v, %v", wgs, err)
 	}
-	if closed, _ := db.Renter(r.ID); closed.Status != stores.RenterClosed {
-		t.Errorf("want the renter closed, got %+v", closed)
+	if closed, _ := db.Renter(r.ID); closed.Status != stores.RenterClosed || closed.ConnectKey != "" {
+		t.Errorf("want the renter closed without a connect key, got %+v", closed)
+	}
+}
+
+// TestCloseRenterKeyInUse verifies that a connect key the indexer still holds on
+// to does not stop the closing, and goes on a later billing run.
+func TestCloseRenterKeyInUse(t *testing.T) {
+	s, db, admin, _, r := newService(t)
+	ctx := context.Background()
+	if _, err := s.CreateWorkgroup(ctx, r, "", "alice", "pw123456"); err != nil {
+		t.Fatalf("CreateWorkgroup: %v", err)
+	}
+	r, _ = db.Renter(r.ID)
+
+	admin.keysInUse = true
+	if err := s.CloseRenter(ctx, r); err != nil {
+		t.Fatalf("CloseRenter: %v", err)
+	}
+	closed, _ := db.Renter(r.ID)
+	if closed.Status != stores.RenterClosed || closed.ConnectKey != r.ConnectKey {
+		t.Fatalf("want the renter closed with the key kept, got %+v", closed)
+	}
+	if err := s.Bill(ctx, time.Now()); err != nil {
+		t.Fatalf("Bill with the key in use: %v", err)
+	}
+	if _, ok := admin.connectKeys[r.ConnectKey]; !ok {
+		t.Fatal("want the key still at the indexer")
+	}
+
+	admin.keysInUse = false
+	if err := s.Bill(ctx, time.Now()); err != nil {
+		t.Fatalf("Bill: %v", err)
+	}
+	if _, ok := admin.connectKeys[r.ConnectKey]; ok {
+		t.Error("want the key deleted at the indexer")
+	}
+	if closed, _ = db.Renter(r.ID); closed.ConnectKey != "" {
+		t.Errorf("want the key off the record, got %+v", closed)
 	}
 }
 
