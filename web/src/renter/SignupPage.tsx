@@ -122,12 +122,12 @@ export function SignupPage({ config }: { config: Settings }) {
       <div className="renter-grid">
         <label className="field">
           <span className="field-label">E-mail address</span>
-          <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" required />
+          <input type="email" name="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" required />
           <span className="muted field-hint">The login to the renter area; invoices are sent to this address.</span>
         </label>
         <label className="field">
           <span className="field-label">Handle</span>
-          <input ref={handleRef} type="text" value={handle} onChange={(e) => setHandle(e.target.value.toLowerCase())} autoComplete="off" aria-invalid={badHandle || undefined} required />
+          <input ref={handleRef} type="text" name="handle" value={handle} onChange={(e) => setHandle(e.target.value.toLowerCase())} autoComplete="off" aria-invalid={badHandle || undefined} required />
           {badHandle ? (
             <span className="field-error">3 to 20 lower-case letters and digits.</span>
           ) : (
@@ -136,12 +136,12 @@ export function SignupPage({ config }: { config: Settings }) {
         </label>
         <label className="field">
           <span className="field-label">Password</span>
-          <input ref={passwordRef} type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" aria-invalid={short || undefined} required />
+          <input ref={passwordRef} type="password" name="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" aria-invalid={short || undefined} required />
           <span className={short ? 'field-error' : 'muted field-hint'}>At least 8 characters.</span>
         </label>
         <label className="field">
           <span className="field-label">Repeat the password</span>
-          <input ref={repeatRef} type="password" value={repeat} onChange={(e) => setRepeat(e.target.value)} autoComplete="new-password" aria-invalid={mismatch || undefined} required />
+          <input ref={repeatRef} type="password" name="repeat" value={repeat} onChange={(e) => setRepeat(e.target.value)} autoComplete="new-password" aria-invalid={mismatch || undefined} required />
           {mismatch && <span className="field-error">The passwords do not match.</span>}
         </label>
       </div>
@@ -149,12 +149,12 @@ export function SignupPage({ config }: { config: Settings }) {
       <div className="renter-grid">
         <label className="field">
           <span className="field-label">Billing name</span>
-          <input type="text" value={billingName} onChange={(e) => setBillingName(e.target.value)} autoComplete="organization" required />
+          <input type="text" name="billingName" value={billingName} onChange={(e) => setBillingName(e.target.value)} autoComplete="organization" required />
           <span className="muted field-hint">The person or company the invoices are made out to.</span>
         </label>
         <label className="field">
           <span className="field-label">Country</span>
-          <select value={country} onChange={(e) => setCountry(e.target.value)} autoComplete="country" required>
+          <select name="country" value={country} onChange={(e) => setCountry(e.target.value)} autoComplete="country" required>
             <option value="">Select a country</option>
             {list.map((c) => (
               <option key={c.code} value={c.code}>
@@ -165,11 +165,11 @@ export function SignupPage({ config }: { config: Settings }) {
         </label>
         <label className="field">
           <span className="field-label">Billing address</span>
-          <textarea value={billingAddress} onChange={(e) => setBillingAddress(e.target.value)} autoComplete="street-address" rows={3} required />
+          <textarea name="billingAddress" value={billingAddress} onChange={(e) => setBillingAddress(e.target.value)} autoComplete="street-address" rows={3} required />
         </label>
         <label className="field">
           <span className="field-label">Tax ID</span>
-          <input type="text" value={taxID} onChange={(e) => setTaxID(e.target.value)} autoComplete="off" />
+          <input type="text" name="taxID" value={taxID} onChange={(e) => setTaxID(e.target.value)} autoComplete="off" />
           <span className="muted field-hint">For businesses; otherwise left empty.</span>
         </label>
       </div>

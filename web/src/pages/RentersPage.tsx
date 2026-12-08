@@ -78,15 +78,17 @@ function RenterFields({
     <>
       <div className="grid">
         <Field label="E-mail address">
-          <input type="email" value={value.email} onChange={(e) => set({ email: e.target.value })} disabled={disabled} />
+          <input type="email" name="email" value={value.email} onChange={(e) => set({ email: e.target.value })} autoComplete="email" disabled={disabled} />
         </Field>
         {creating && (
           <Field label="Handle">
             <input
               type="text"
+              name="handle"
               value={value.handle}
               onChange={(e) => set({ handle: e.target.value.toLowerCase() })}
               placeholder="3 to 20 letters and digits"
+              autoComplete="off"
               disabled={disabled}
             />
           </Field>
@@ -103,10 +105,10 @@ function RenterFields({
           </select>
         </Field>
         <Field label="Billing name">
-          <input type="text" value={value.billingName} onChange={(e) => set({ billingName: e.target.value })} disabled={disabled} />
+          <input type="text" name="billingName" value={value.billingName} onChange={(e) => set({ billingName: e.target.value })} autoComplete="organization" disabled={disabled} />
         </Field>
         <Field label="Country">
-          <select value={value.country} onChange={(e) => set({ country: e.target.value })} disabled={disabled}>
+          <select name="country" value={value.country} onChange={(e) => set({ country: e.target.value })} autoComplete="country" disabled={disabled}>
             <option value="">Choose a country</option>
             {countryList.map((c) => (
               <option key={c.code} value={c.code}>
@@ -116,12 +118,13 @@ function RenterFields({
           </select>
         </Field>
         <Field label="Tax ID">
-          <input type="text" value={value.taxID} onChange={(e) => set({ taxID: e.target.value })} disabled={disabled} />
+          <input type="text" name="taxID" value={value.taxID} onChange={(e) => set({ taxID: e.target.value })} autoComplete="off" disabled={disabled} />
         </Field>
         {creating && (
           <Field label="Password (optional)">
             <input
               type="password"
+              name="password"
               value={value.password || ''}
               onChange={(e) => set({ password: e.target.value })}
               autoComplete="new-password"
@@ -131,10 +134,10 @@ function RenterFields({
         )}
       </div>
       <Field label="Billing address">
-        <textarea rows={3} value={value.billingAddress} onChange={(e) => set({ billingAddress: e.target.value })} disabled={disabled} />
+        <textarea rows={3} name="billingAddress" value={value.billingAddress} onChange={(e) => set({ billingAddress: e.target.value })} autoComplete="street-address" disabled={disabled} />
       </Field>
       <Field label="Notes">
-        <textarea rows={2} value={value.notes} onChange={(e) => set({ notes: e.target.value })} disabled={disabled} />
+        <textarea rows={2} name="notes" value={value.notes} onChange={(e) => set({ notes: e.target.value })} autoComplete="off" disabled={disabled} />
       </Field>
     </>
   )
@@ -429,17 +432,21 @@ function RenterDetails({
             <Field label="Workgroup suffix (optional)">
               <input
                 type="text"
+                name="suffix"
                 value={suffix}
                 onChange={(e) => setSuffix(e.target.value.toLowerCase())}
                 placeholder={renter.workgroups.length === 0 ? renter.handle : `${renter.handle}-…`}
+                autoComplete="off"
                 disabled={workgroup.busy}
               />
             </Field>
             <Field label="First member">
               <input
                 type="text"
+                name="username"
                 value={newWorkgroup.username}
                 onChange={(e) => setNewWorkgroup({ ...newWorkgroup, username: e.target.value })}
+                autoComplete="off"
                 disabled={workgroup.busy}
               />
             </Field>
@@ -488,8 +495,10 @@ function RenterDetails({
             <Field label="Username">
               <input
                 type="text"
+                name="username"
                 value={newMember.username}
                 onChange={(e) => setNewMember({ ...newMember, username: e.target.value })}
+                autoComplete="off"
                 disabled={member.busy}
               />
             </Field>
@@ -529,6 +538,7 @@ function RenterDetails({
               value={creditText}
               onChange={(e) => setCreditText(e.target.value)}
               placeholder="e.g. 10 or -2.50"
+              autoComplete="off"
               disabled={billing.busy}
             />
           </Field>

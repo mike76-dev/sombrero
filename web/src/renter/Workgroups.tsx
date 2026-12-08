@@ -147,7 +147,7 @@ function WorkgroupCard({ wg, managing, onChanged, onExpired }: { wg: Workgroup; 
         <form className="row row-form" onSubmit={reset}>
           <label className="field">
             <span className="field-label">New password for {renaming}</span>
-            <input type="password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} autoComplete="new-password" minLength={8} required />
+            <input type="password" name="password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} autoComplete="new-password" minLength={8} required />
           </label>
           <button className="btn btn-primary" type="submit" disabled={busy || newPassword.length < 8}>
             Set
@@ -158,11 +158,11 @@ function WorkgroupCard({ wg, managing, onChanged, onExpired }: { wg: Workgroup; 
         <form className="row row-form" onSubmit={add}>
           <label className="field">
             <span className="field-label">Username</span>
-            <input type="text" value={username} onChange={(e) => setUsername(e.target.value.toLowerCase())} autoComplete="off" required />
+            <input type="text" name="username" value={username} onChange={(e) => setUsername(e.target.value.toLowerCase())} autoComplete="off" required />
           </label>
           <label className="field">
             <span className="field-label">Password</span>
-            <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" minLength={8} required />
+            <input type="password" name="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" minLength={8} required />
           </label>
           <button className="btn btn-primary" type="submit" disabled={busy || !username.trim() || password.length < 8}>
             Add member
@@ -201,7 +201,7 @@ function NewWorkgroup({ handle, onCreated, onExpired }: { handle: string; onCrea
         <span className="field-label">Name</span>
         <div className="row">
           <span className="mono">{handle}-</span>
-          <input type="text" value={suffix} onChange={(e) => setSuffix(e.target.value.toLowerCase())} pattern="[a-z0-9]{1,20}" autoComplete="off" required />
+          <input type="text" name="suffix" value={suffix} onChange={(e) => setSuffix(e.target.value.toLowerCase())} pattern="[a-z0-9]{1,20}" autoComplete="off" required />
         </div>
         <span className="muted field-hint">1 to 20 lower-case letters and digits after the hyphen.</span>
       </label>

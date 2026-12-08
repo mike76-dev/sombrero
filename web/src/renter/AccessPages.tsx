@@ -28,11 +28,11 @@ export function LoginPage({ notice, signup, onLogin }: { notice?: string; signup
       {notice && <div className="banner banner-success">{notice}</div>}
       <label className="field">
         <span className="field-label">E-mail address</span>
-        <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" required />
+        <input type="email" name="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" required />
       </label>
       <label className="field">
         <span className="field-label">Password</span>
-        <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" required />
+        <input type="password" name="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" required />
       </label>
       {error && <div className="banner banner-error">{error}</div>}
       <button className="btn btn-primary" type="submit" disabled={busy || !email.trim() || !password}>
@@ -78,7 +78,7 @@ export function VerifyPage({ token, onVerified }: { token: string; onVerified: (
         <>
           <label className="field">
             <span className="field-label">E-mail address</span>
-            <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" required />
+            <input type="email" name="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" required />
           </label>
           <button className="btn btn-primary" type="submit" disabled={!email.trim()}>
             Send a new link
@@ -122,7 +122,7 @@ export function ResetPage() {
         <>
           <label className="field">
             <span className="field-label">E-mail address</span>
-            <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" required />
+            <input type="email" name="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" required />
           </label>
           {error && <div className="banner banner-error">{error}</div>}
           <button className="btn btn-primary" type="submit" disabled={busy || !email.trim()}>
@@ -185,12 +185,12 @@ export function NewPasswordPage({ token }: { token: string }) {
           <p className="muted">Please choose a new password for the renter area.</p>
           <label className="field">
             <span className="field-label">New password</span>
-            <input type="password" value={password} onChange={(e) => setNew(e.target.value)} autoComplete="new-password" minLength={8} required />
+            <input type="password" name="password" value={password} onChange={(e) => setNew(e.target.value)} autoComplete="new-password" minLength={8} required />
             <span className="muted field-hint">At least 8 characters.</span>
           </label>
           <label className="field">
             <span className="field-label">Repeat the password</span>
-            <input type="password" value={repeat} onChange={(e) => setRepeat(e.target.value)} autoComplete="new-password" required />
+            <input type="password" name="repeat" value={repeat} onChange={(e) => setRepeat(e.target.value)} autoComplete="new-password" required />
           </label>
           {error && <div className="banner banner-error">{error}</div>}
           <button className="btn btn-primary" type="submit" disabled={busy || password.length < 8 || !repeat}>
