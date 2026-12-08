@@ -137,6 +137,26 @@ func (f *fakeService) InvoiceByNumber(renter int, number string) (stores.Invoice
 	return stores.Invoice{}, stores.ErrNotFound
 }
 
+// RequestPlanChange moves up at once and down at the period's end, as the service does, by the plan's name.
+func (f *fakeService) RequestPlanChange(_ context.Context, r stores.Renter, plan string, _ time.Time) (stores.Renter, stores.Invoice, error) {
+	switch plan {
+	case r.Plan:
+		r.NextPlan = ""
+	case "large":
+		r.Plan, r.NextPlan = plan, ""
+	case "small":
+		r.NextPlan = plan
+	default:
+		return r, stores.Invoice{}, service.ValidationError("the plan is not offered")
+	}
+	f.renters[r.Email] = r
+	return r, stores.Invoice{}, nil
+}
+
+func (f *fakeService) Usage(_ context.Context, r stores.Renter) (service.Usage, error) {
+	return service.Usage{Used: 1e9, Quota: 50e9}, nil
+}
+
 func (f *fakeService) InvoicePDF(id int) ([]byte, error) {
 	return []byte("%PDF-1.4 fake"), nil
 }
@@ -492,6 +512,32 @@ func TestWorkgroups(t *testing.T) {
 }
 
 // TestInternalErrors verifies that what the service cannot explain is a bare 500.
+// TestPlanChange verifies the plan change and the usage of a logged-in renter.
+func TestPlanChange(t *testing.T) {
+	h, f := newHandler()
+	call(h, http.MethodPost, "/signup", signup, nil)
+	in := call(h, http.MethodPost, "/login", map[string]string{"email": "alice@example.com", "password": "secret123"}, nil)
+	if w := call(h, http.MethodPost, "/plan", map[string]string{"plan": "large"}, in); w.Code != http.StatusConflict {
+		t.Errorf("a renter awaiting payment: want 409, got %d (%s)", w.Code, w.Body.String())
+	}
+
+	r := f.renters["alice@example.com"]
+	r.Status = stores.RenterActive
+	f.renters["alice@example.com"] = r
+	if w := call(h, http.MethodPost, "/plan", map[string]string{"plan": "large"}, in); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"plan":"large"`) {
+		t.Errorf("an upgrade: want 200 with the plan, got %d (%s)", w.Code, w.Body.String())
+	}
+	if w := call(h, http.MethodPost, "/plan", map[string]string{"plan": "small"}, in); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"nextPlan":"small"`) {
+		t.Errorf("a downgrade: want 200 with the next plan, got %d (%s)", w.Code, w.Body.String())
+	}
+	if w := call(h, http.MethodPost, "/plan", map[string]string{"plan": "gold"}, in); w.Code != http.StatusBadRequest {
+		t.Errorf("an unknown plan: want 400, got %d (%s)", w.Code, w.Body.String())
+	}
+	if w := call(h, http.MethodGet, "/usage", nil, in); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"quota":50000000000`) {
+		t.Errorf("GET /usage: want the quota, got %d (%s)", w.Code, w.Body.String())
+	}
+}
+
 func TestInternalErrors(t *testing.T) {
 	h, f := newHandler()
 	h.svc = failingService{f}

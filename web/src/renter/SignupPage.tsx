@@ -37,7 +37,7 @@ export function SignupPage({ config }: { config: Settings }) {
   if (!config.signup) {
     return (
       <div className="renter-form">
-        <p>This service takes no new renters at the moment.</p>
+        <p>The service does not accept new renters at present.</p>
         <div className="renter-links">
           <a {...href({ page: 'login' })}>Log in</a>
         </div>
@@ -66,15 +66,15 @@ export function SignupPage({ config }: { config: Settings }) {
   if (done) {
     return (
       <div className="renter-form">
-        <div className="banner banner-success">Thank you. A message with a confirmation link is on its way to {email.trim()}. The link is good for 24 hours.</div>
-        <p className="muted">After the confirmation you receive your first invoice. The subscription starts once it is paid.</p>
+        <div className="banner banner-success">A message with a confirmation link has been sent to {email.trim()}. The link is valid for 24 hours.</div>
+        <p className="muted">The first invoice is issued after the confirmation. The subscription begins once it is paid.</p>
       </div>
     )
   }
 
   return (
     <form className="renter-form" onSubmit={submit}>
-      <p className="muted">Sign up for a subscription. The first month is invoiced after the e-mail address is confirmed and the subscription starts once the invoice is paid.</p>
+      <p className="muted">Sign up for a subscription. The first month is invoiced after the e-mail address is confirmed, and the subscription begins once the invoice is paid.</p>
 
       <div className="field">
         <span className="field-label">Plan</span>
@@ -96,7 +96,7 @@ export function SignupPage({ config }: { config: Settings }) {
         <label className="field">
           <span className="field-label">E-mail address</span>
           <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" required />
-          <span className="muted field-hint">Your login to the renter area; invoices are sent to it.</span>
+          <span className="muted field-hint">The login to the renter area; invoices are sent to this address.</span>
         </label>
         <label className="field">
           <span className="field-label">Handle</span>
@@ -104,7 +104,7 @@ export function SignupPage({ config }: { config: Settings }) {
           {badHandle ? (
             <span className="field-error">3 to 20 lower-case letters and digits.</span>
           ) : (
-            <span className="muted field-hint">3 to 20 lower-case letters and digits. Your workgroups are named after it, and your members log in with it.</span>
+            <span className="muted field-hint">3 to 20 lower-case letters and digits. The workgroups are named after it, and members log in with it.</span>
           )}
         </label>
         <label className="field">
@@ -143,7 +143,7 @@ export function SignupPage({ config }: { config: Settings }) {
         <label className="field">
           <span className="field-label">Tax ID</span>
           <input type="text" value={taxID} onChange={(e) => setTaxID(e.target.value)} autoComplete="off" />
-          <span className="muted field-hint">For businesses; leave it empty otherwise.</span>
+          <span className="muted field-hint">For businesses; otherwise left empty.</span>
         </label>
       </div>
 

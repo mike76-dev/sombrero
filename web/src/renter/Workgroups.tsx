@@ -99,7 +99,7 @@ function WorkgroupCard({ wg, managing, onChanged, onExpired }: { wg: Workgroup; 
             className="btn btn-danger btn-small"
             disabled={busy}
             onClick={() => {
-              if (!window.confirm(`Delete the workgroup ${wg.name} with its members and everything they stored? This cannot be undone.`)) return
+              if (!window.confirm(`Delete the workgroup ${wg.name} with its members and all data stored in it? This cannot be undone.`)) return
               act(() => removeWorkgroup(wg.uuid))
             }}
           >
@@ -108,7 +108,7 @@ function WorkgroupCard({ wg, managing, onChanged, onExpired }: { wg: Workgroup; 
         )}
       </div>
       {wg.members.length === 0 ? (
-        <p className="muted">No members yet. Add the first one below; it logs in with the workgroup {wg.name} and its username.</p>
+        <p className="muted">No members yet. The first one can be added below; members log in with the workgroup {wg.name} and their username.</p>
       ) : (
         <table className="table">
           <thead>
@@ -130,7 +130,7 @@ function WorkgroupCard({ wg, managing, onChanged, onExpired }: { wg: Workgroup; 
                       className="btn btn-small btn-danger"
                       disabled={busy}
                       onClick={() => {
-                        if (!window.confirm(`Remove the member ${m}? The files this member owns are deleted with it.`)) return
+                        if (!window.confirm(`Remove the member ${m}? The files owned by this member are deleted with it.`)) return
                         act(() => removeMember(wg.uuid, m))
                       }}
                     >

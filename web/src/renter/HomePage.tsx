@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
-import { Account, Invoice, InvoiceStatus, PortalError, RenterStatus, Settings, describe, invoice, invoicePDF, invoices } from './api'
+import { Account, Invoice, InvoiceStatus, PortalError, RenterStatus, Settings, Usage, describe, invoice, invoicePDF, invoices, usage } from './api'
 import { countryName } from '../countries'
-import { formatDate, formatMoney } from '../format'
+import { formatBytes, formatDate, formatMoney } from '../format'
 import { href } from './route'
+import { PlanChange } from './PlanChange'
 import { Workgroups } from './Workgroups'
 
 // statusText says where the subscription stands, for the renter.
@@ -11,13 +12,13 @@ export function statusText(status: RenterStatus): string {
     case 'pending':
       return 'The e-mail address is not confirmed yet.'
     case 'awaiting_payment':
-      return 'The first invoice is open. The subscription starts once it is paid.'
+      return 'The first invoice is open. The subscription begins once it is paid.'
     case 'active':
       return 'The subscription is active.'
     case 'past_due':
       return 'An invoice is overdue. Please settle it to keep the subscription active.'
     case 'restricted':
-      return 'An invoice is overdue and the subscription is restricted to reading. Please settle it to write again.'
+      return 'An invoice is overdue and the subscription is restricted to reading. Please settle it to restore writing.'
     case 'suspended':
       return 'The subscription is suspended for an overdue invoice. The data is kept; please settle the invoice.'
     case 'closed':
@@ -46,12 +47,14 @@ function percent(rate: number): string {
   return (rate / 100).toLocaleString(undefined, { maximumFractionDigits: 2 }) + ' %'
 }
 
-export function HomePage({ account, config, onLogout, onExpired }: { account: Account; config: Settings; onLogout: () => void; onExpired: () => void; onChange: (account: Account) => void }) {
+export function HomePage({ account, config, onLogout, onExpired, onChange }: { account: Account; config: Settings; onLogout: () => void; onExpired: () => void; onChange: (account: Account) => void }) {
   const plan = config.plans.find((p) => p.key === account.plan)
+  const next = config.plans.find((p) => p.key === account.nextPlan)
   const [list, setList] = useState<Invoice[] | null>(null)
+  const [used, setUsed] = useState<Usage | null>(null)
   const [error, setError] = useState<string | null>(null)
 
-  // The list follows the account: a refreshed account may have paid or received an invoice.
+  // The list and the usage follow the account: a refreshed account may have paid or received an invoice.
   useEffect(() => {
     invoices()
       .then(setList)
@@ -59,6 +62,9 @@ export function HomePage({ account, config, onLogout, onExpired }: { account: Ac
         if (e instanceof PortalError && e.status === 401) onExpired()
         else setError(describe(e))
       })
+    usage()
+      .then(setUsed)
+      .catch(() => setUsed(null))
   }, [account, onExpired])
 
   return (
@@ -69,7 +75,14 @@ export function HomePage({ account, config, onLogout, onExpired }: { account: Ac
         <tbody>
           <tr>
             <th>Plan</th>
-            <td>{plan ? `${plan.name}, ${formatMoney(plan.price, config.currency)} per month` : account.plan}</td>
+            <td>
+              {plan ? `${plan.name}, ${formatMoney(plan.price, config.currency)} per month` : account.plan}
+              {next && <span className="muted"> (moves to {next.name} when the current period ends)</span>}
+            </td>
+          </tr>
+          <tr>
+            <th>Storage</th>
+            <td>{used ? `${formatBytes(used.used)} of ${formatBytes(used.quota)} used` : plan ? formatBytes(plan.quotaBytes) : ''}</td>
           </tr>
           <tr>
             <th>Handle</th>
@@ -101,6 +114,9 @@ export function HomePage({ account, config, onLogout, onExpired }: { account: Ac
           </tr>
         </tbody>
       </table>
+
+      <h2 className="card-title">Plan</h2>
+      <PlanChange account={account} config={config} onChanged={onChange} />
 
       <h2 className="card-title">Invoices</h2>
       {error ? (

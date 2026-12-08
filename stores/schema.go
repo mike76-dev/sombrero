@@ -286,6 +286,9 @@ $$ LANGUAGE SQL STABLE
 	{name: "park the uploads the indexer refuses", sql: `
 		ALTER TABLE upload_jobs ADD COLUMN parked_at TIMESTAMPTZ
 	`},
+	{name: "keep the plan a renter moves down to", sql: `
+		ALTER TABLE renters ADD COLUMN next_plan TEXT NOT NULL DEFAULT ''
+	`},
 }
 
 // schemaVersion is the version of the schema that init.sql creates.

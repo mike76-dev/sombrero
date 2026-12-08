@@ -44,6 +44,8 @@ type Service interface {
 	Invoices(renter int) ([]stores.Invoice, error)
 	InvoiceByNumber(renter int, number string) (stores.Invoice, error)
 	InvoicePDF(id int) ([]byte, error)
+	RequestPlanChange(ctx context.Context, r stores.Renter, plan string, now time.Time) (stores.Renter, stores.Invoice, error)
+	Usage(ctx context.Context, r stores.Renter) (service.Usage, error)
 
 	Workgroups(renter int) ([]stores.Workgroup, error)
 	WorkgroupOf(renter int, id string) (stores.Workgroup, error)
@@ -87,6 +89,7 @@ type Account struct {
 	Status         stores.RenterStatus `json:"status"`
 	StatusSince    time.Time           `json:"statusSince"`
 	Plan           string              `json:"plan"`
+	NextPlan       string              `json:"nextPlan,omitempty"`
 	Credit         int64               `json:"credit"`
 	BillingName    string              `json:"billingName"`
 	BillingAddress string              `json:"billingAddress"`
@@ -99,7 +102,7 @@ type Account struct {
 func accountOf(r stores.Renter) Account {
 	return Account{
 		Email: r.Email, EmailVerified: !r.EmailVerifiedAt.IsZero(), Handle: r.Handle,
-		Status: r.Status, StatusSince: r.StatusSince, Plan: r.Plan, Credit: r.Credit,
+		Status: r.Status, StatusSince: r.StatusSince, Plan: r.Plan, NextPlan: r.NextPlan, Credit: r.Credit,
 		BillingName: r.BillingName, BillingAddress: r.BillingAddress, Country: r.Country, TaxID: r.TaxID,
 		TermsVersion: r.TermsVersion, CreatedAt: r.CreatedAt,
 	}
@@ -135,6 +138,8 @@ func New(svc Service, cfg stores.ServiceConfig) *Handler {
 	h.router.POST("/reset", h.resetHandler)
 	h.router.POST("/password", h.passwordHandler)
 	h.router.GET("/me", h.meHandler)
+	h.router.GET("/usage", h.withSession(h.usageHandler))
+	h.router.POST("/plan", h.withSession(h.managing(h.planHandler)))
 	h.router.GET("/invoices", h.withSession(h.invoicesHandler))
 	h.router.GET("/invoices/:number", h.withSession(h.invoiceHandler))
 	h.router.GET("/invoices/:number/pdf", h.withSession(h.invoicePDFHandler))
@@ -393,6 +398,31 @@ func (h *Handler) meHandler(w http.ResponseWriter, req *http.Request, _ httprout
 	}, http.StatusNoContent)(w, req, nil)
 }
 
+func (h *Handler) usageHandler(w http.ResponseWriter, req *http.Request, _ httprouter.Params, r stores.Renter) {
+	u, err := h.svc.Usage(req.Context(), r)
+	if err != nil {
+		h.writeServiceError(w, err)
+		return
+	}
+	writeJSON(w, u)
+}
+
+// planHandler moves the renter to the plan of the body, and answers with the account as it stands then.
+func (h *Handler) planHandler(w http.ResponseWriter, req *http.Request, _ httprouter.Params, r stores.Renter) {
+	var body struct {
+		Plan string `json:"plan"`
+	}
+	if !h.decode(w, req, &body) {
+		return
+	}
+	r, _, err := h.svc.RequestPlanChange(req.Context(), r, strings.TrimSpace(body.Plan), h.now())
+	if err != nil {
+		h.writeServiceError(w, err)
+		return
+	}
+	writeJSON(w, accountOf(r))
+}
+
 // InvoiceInfo is an invoice as the renter sees it: the amounts and dates, not the bookkeeping.
 type InvoiceInfo struct {
 	Number        string               `json:"number"`
@@ -559,6 +589,7 @@ func (h *Handler) writeServiceError(w http.ResponseWriter, err error) {
 		writeError(w, "not found", http.StatusNotFound)
 	case errors.Is(err, service.ErrHandleTaken), errors.Is(err, stores.ErrRenterExists),
 		errors.Is(err, service.ErrWorkgroupLimit), errors.Is(err, service.ErrMemberLimit),
+		errors.Is(err, service.ErrPlanTooSmall), errors.Is(err, service.ErrPlanChangeFixed),
 		errors.Is(err, stores.ErrWorkgroupExists), errors.Is(err, stores.ErrAccountExists):
 		writeError(w, err.Error(), http.StatusConflict)
 	case errors.Is(err, service.ErrIndexd), errors.Is(err, service.ErrShareUnavailable):

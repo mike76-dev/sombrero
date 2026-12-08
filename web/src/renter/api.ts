@@ -30,6 +30,7 @@ export interface Account {
   status: RenterStatus
   statusSince: string
   plan: string
+  nextPlan?: string
   credit: number
   billingName: string
   billingAddress: string
@@ -117,6 +118,22 @@ export function requestReset(email: string): Promise<void> {
 
 export function setPassword(token: string, password: string): Promise<void> {
   return call('/password', { method: 'POST', body: { token, password } })
+}
+
+// changePlan asks for the plan: a dearer one at once, a cheaper one when the
+// period ends, the current one to cancel a pending move.
+export function changePlan(plan: string): Promise<Account> {
+  return call<Account>('/plan', { method: 'POST', body: { plan } })
+}
+
+// Usage is what the workgroups hold against the plan's quota, in bytes.
+export interface Usage {
+  used: number
+  quota: number
+}
+
+export function usage(): Promise<Usage> {
+  return call<Usage>('/usage')
 }
 
 // me is the logged-in renter, or null where there is none.

@@ -337,6 +337,7 @@ CREATE TABLE renters (
     email_verified_at TIMESTAMPTZ,
     password_hash TEXT NOT NULL DEFAULT '',
     plan TEXT NOT NULL REFERENCES plans(key),
+    next_plan TEXT NOT NULL DEFAULT '',
     connect_key TEXT NOT NULL DEFAULT '',
     status TEXT NOT NULL DEFAULT 'pending',
     status_since TIMESTAMPTZ NOT NULL DEFAULT NOW(),

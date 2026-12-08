@@ -15,7 +15,7 @@ export function LoginPage({ notice, signup, onLogin }: { notice?: string; signup
     try {
       onLogin(await login(email.trim(), password))
     } catch (err) {
-      if (err instanceof PortalError && err.status === 401) setError('The login failed. Check the e-mail address and the password.')
+      if (err instanceof PortalError && err.status === 401) setError('The login failed. Please check the e-mail address and the password.')
       else setError(describe(err))
     } finally {
       setBusy(false)
@@ -71,9 +71,9 @@ export function VerifyPage({ token, onVerified }: { token: string; onVerified: (
   return (
     <form className="renter-form" onSubmit={again}>
       <div className="banner banner-error">{error}</div>
-      <p className="muted">A confirmation link is good for 24 hours and for one use. Enter your e-mail address to receive a new one.</p>
+      <p className="muted">A confirmation link is valid for 24 hours and for a single use. Please enter the e-mail address to receive a new one.</p>
       {sent ? (
-        <div className="banner banner-success">If the address is registered and not yet confirmed, a new link is on its way.</div>
+        <div className="banner banner-success">If the address is registered and not yet confirmed, a new link has been sent.</div>
       ) : (
         <>
           <label className="field">
@@ -115,9 +115,9 @@ export function ResetPage() {
 
   return (
     <form className="renter-form" onSubmit={submit}>
-      <p className="muted">Enter the e-mail address of your subscription. A link to set a new password is sent to it.</p>
+      <p className="muted">Please enter the e-mail address of your subscription. A link to set a new password is sent to it.</p>
       {sent ? (
-        <div className="banner banner-success">If the address is registered, a link is on its way. It is good for one hour.</div>
+        <div className="banner banner-success">If the address is registered, a link has been sent. It is valid for one hour.</div>
       ) : (
         <>
           <label className="field">
@@ -142,7 +142,7 @@ export function TermsPage({ version }: { version?: string }) {
   return (
     <div className="renter-form">
       <h2 className="card-title">Terms of service{version ? ` (version ${version})` : ''}</h2>
-      <p>The terms of service are not published yet. This page will carry them.</p>
+      <p>The terms of service are not published yet. This page will contain them.</p>
       <div className="renter-links">
         <a {...href({ page: 'home' })}>Renter area</a>
       </div>
@@ -179,10 +179,10 @@ export function NewPasswordPage({ token }: { token: string }) {
   return (
     <form className="renter-form" onSubmit={submit}>
       {done ? (
-        <div className="banner banner-success">The password is set. You can log in with it now.</div>
+        <div className="banner banner-success">The password has been set and can be used to log in.</div>
       ) : (
         <>
-          <p className="muted">Choose a new password for the renter area.</p>
+          <p className="muted">Please choose a new password for the renter area.</p>
           <label className="field">
             <span className="field-label">New password</span>
             <input type="password" value={password} onChange={(e) => setNew(e.target.value)} autoComplete="new-password" minLength={8} required />

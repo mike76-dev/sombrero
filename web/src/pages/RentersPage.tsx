@@ -311,7 +311,7 @@ function RenterDetails({
   }
 
   const voidIt = (inv: Invoice) => {
-    if (!window.confirm(`Void ${inv.number}? Credit it applied goes back to the renter; the period is invoiced anew.`)) return
+    if (!window.confirm(`Void ${inv.number}? Credit it applied is returned to the renter; the period is invoiced anew.`)) return
     billing.run(async () => {
       await voidInvoice(inv.id)
       changed()
@@ -340,6 +340,7 @@ function RenterDetails({
           <strong>{statusLabels[renter.status]}</strong>
           <span className="muted"> since {formatDate(renter.statusSince)}</span>
           <span className="muted"> · credit {formatMoney(renter.credit, currency)}</span>
+          {renter.nextPlan && <span className="muted"> · moves to the plan {plans.find((p) => p.key === renter.nextPlan)?.name ?? renter.nextPlan} when the period ends</span>}
         </div>
         {!closed && (
           <div className="row">

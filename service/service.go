@@ -150,27 +150,51 @@ func (s *Service) ChangePlan(ctx context.Context, r stores.Renter, plan string) 
 	if err != nil {
 		return r, err
 	}
-	wgs, err := s.store.RenterWorkgroups(r.ID)
-	if err != nil {
+	if err := s.fits(r, p); err != nil {
 		return r, err
-	}
-	members, err := s.store.RenterMemberCount(r.ID)
-	if err != nil {
-		return r, err
-	}
-	if len(wgs) > p.MaxWorkgroups || members > p.MaxMembers {
-		return r, ErrPlanTooSmall
 	}
 	if r.ConnectKey != "" {
 		if err := s.indexd.UpdateConnectKey(ctx, accounts.AppConnectKeyRequest{Key: r.ConnectKey, Description: r.Handle, Quota: p.Key}); err != nil {
 			return r, fmt.Errorf("failed to move the connect key: %w", err)
 		}
 	}
-	r.Plan = p.Key
+	r.Plan, r.NextPlan = p.Key, ""
 	if err := s.store.UpdateRenter(r); err != nil {
 		return r, err
 	}
 	return r, nil
+}
+
+// fits is ErrPlanTooSmall where the renter has more workgroups or members than the plan allows.
+func (s *Service) fits(r stores.Renter, p stores.Plan) error {
+	wgs, err := s.store.RenterWorkgroups(r.ID)
+	if err != nil {
+		return err
+	}
+	members, err := s.store.RenterMemberCount(r.ID)
+	if err != nil {
+		return err
+	}
+	if len(wgs) > p.MaxWorkgroups || members > p.MaxMembers {
+		return ErrPlanTooSmall
+	}
+	return nil
+}
+
+// limits is the renter's plan with the limits they may use up: those of the plan
+// they are moving down to, where one is pending, so that the move cannot fail.
+func (s *Service) limits(r stores.Renter) (stores.Plan, error) {
+	plan, err := s.store.Plan(r.Plan)
+	if err != nil || r.NextPlan == "" {
+		return plan, err
+	}
+	next, err := s.store.Plan(r.NextPlan)
+	if err != nil {
+		return plan, err
+	}
+	plan.MaxWorkgroups = min(plan.MaxWorkgroups, next.MaxWorkgroups)
+	plan.MaxMembers = min(plan.MaxMembers, next.MaxMembers)
+	return plan, nil
 }
 
 // WorkgroupName is the name of the renter's workgroup with the suffix: the handle
@@ -194,7 +218,7 @@ func (s *Service) CreateWorkgroup(ctx context.Context, r stores.Renter, suffix, 
 	if err != nil {
 		return stores.Workgroup{}, err
 	}
-	plan, err := s.store.Plan(r.Plan)
+	plan, err := s.limits(r)
 	if err != nil {
 		return stores.Workgroup{}, err
 	}
@@ -294,7 +318,7 @@ func (s *Service) AddMember(r stores.Renter, wg stores.Workgroup, username, pass
 	if err != nil {
 		return err
 	}
-	plan, err := s.store.Plan(r.Plan)
+	plan, err := s.limits(r)
 	if err != nil {
 		return err
 	}

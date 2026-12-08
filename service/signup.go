@@ -160,9 +160,9 @@ func (s *Service) sendVerification(ctx context.Context, r stores.Renter) error {
 	if err != nil {
 		return err
 	}
-	body := fmt.Sprintf("Thank you for signing up.\n\nPlease confirm your e-mail address by opening this link within 24 hours:\n\n%s\n\nIf you did not sign up, please ignore this message.\n",
+	body := fmt.Sprintf("A subscription was requested with this e-mail address.\n\nPlease confirm the address by opening the following link within 24 hours:\n\n%s\n\nIf the subscription was not requested by you, no action is required.\n",
 		s.link("/renter/verify/"+token))
-	return s.mailer.Send(ctx, Message{To: r.Email, Subject: "Please confirm your e-mail address", Body: body})
+	return s.mailer.Send(ctx, Message{To: r.Email, Subject: "Confirmation of your e-mail address", Body: body})
 }
 
 // ResendVerification mails a renter who has not verified their address a fresh
@@ -207,7 +207,7 @@ func (s *Service) VerifyEmail(ctx context.Context, token string, now time.Time) 
 
 // sendInvoice mails the renter where to pay the invoice.
 func (s *Service) sendInvoice(ctx context.Context, r stores.Renter, inv stores.Invoice) error {
-	body := fmt.Sprintf("Your invoice %s over %s is ready.\n\nYou can view and pay it here:\n\n%s\n\nIt is due on %s.\n",
+	body := fmt.Sprintf("Invoice %s over %s has been issued.\n\nIt can be viewed and paid at the following address:\n\n%s\n\nThe invoice is due on %s.\n",
 		inv.Number, money(inv.Total, inv.Currency), s.link("/renter/invoices/"+inv.Number), inv.DueAt.UTC().Format("2 January 2006"))
 	return s.mailer.Send(ctx, Message{To: r.Email, Subject: "Invoice " + inv.Number, Body: body})
 }
@@ -225,7 +225,7 @@ func (s *Service) RequestPasswordReset(ctx context.Context, email string) error 
 	if err != nil {
 		return err
 	}
-	body := fmt.Sprintf("A new password for your renter area was requested.\n\nYou can set one by opening this link within an hour:\n\n%s\n\nIf you did not ask for it, please ignore this message; your password stays as it is.\n",
+	body := fmt.Sprintf("A new password for the renter area was requested for this e-mail address.\n\nIt can be set by opening the following link within one hour:\n\n%s\n\nIf the request was not made by you, no action is required; the current password remains valid.\n",
 		s.link("/renter/reset/"+token))
 	return s.mailer.Send(ctx, Message{To: r.Email, Subject: "Set a new password", Body: body})
 }

@@ -87,6 +87,7 @@ export interface Renter {
   handle: string
   emailVerifiedAt?: string
   plan: string
+  nextPlan?: string
   connectKey?: string
   status: RenterStatus
   statusSince: string

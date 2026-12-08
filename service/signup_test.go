@@ -104,7 +104,7 @@ func TestSignup(t *testing.T) {
 		t.Errorf("want the renter stored folded and pending, got %+v", r)
 	}
 	m := mailer.last(t)
-	if m.To != "bob@example.com" || !strings.Contains(m.Subject, "confirm") {
+	if m.To != "bob@example.com" || !strings.Contains(strings.ToLower(m.Subject), "confirm") {
 		t.Errorf("want a verification mail to the renter, got %+v", m)
 	}
 	token := tokenOf(t, m, "/renter/verify/")

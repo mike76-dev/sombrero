@@ -78,6 +78,11 @@ func (s *Service) billRenter(ctx context.Context, r stores.Renter, now time.Time
 	if err != nil {
 		return err
 	}
+	if r.NextPlan != "" {
+		if r, err = s.movePlan(ctx, r, invoices, now); err != nil {
+			return err
+		}
+	}
 	if r.Status != stores.RenterActive && r.Status != stores.RenterPastDue {
 		return nil
 	}
@@ -85,8 +90,45 @@ func (s *Service) billRenter(ctx context.Context, r stores.Renter, now time.Time
 	if now.Before(start.Add(-s.cfg.Billing.LeadTime.Or(stores.DefaultLeadTime))) {
 		return nil
 	}
-	_, err = s.issueInvoice(ctx, r, start, now)
-	return err
+	inv, err := s.issueInvoice(ctx, r, start, now)
+	if err != nil {
+		return err
+	}
+	if err := s.sendInvoice(ctx, r, inv); err != nil {
+		log.Printf("Billing: failed to mail the invoice %s to %s: %v", inv.Number, r.Handle, err)
+	}
+	return nil
+}
+
+// movePlan carries out the renter's pending move down once the period invoiced
+// at the lower plan has begun. A move the renter has outgrown by the operator's
+// hand is dropped, with the invoice standing as issued.
+func (s *Service) movePlan(ctx context.Context, r stores.Renter, invoices []stores.Invoice, now time.Time) (stores.Renter, error) {
+	start, issued := planStart(invoices, r.NextPlan)
+	if !issued || now.Before(start) {
+		return r, nil
+	}
+	moved, err := s.ChangePlan(ctx, r, r.NextPlan)
+	if errors.Is(err, ErrPlanTooSmall) {
+		log.Printf("Billing: renter %s no longer fits the plan %s and stays on %s", r.Handle, r.NextPlan, r.Plan)
+		r.NextPlan = ""
+		return r, s.store.UpdateRenter(r)
+	} else if err != nil {
+		return r, err
+	}
+	log.Printf("Billing: renter %s moved to the plan %s", r.Handle, r.Plan)
+	return moved, nil
+}
+
+// planStart is the first day invoiced at the plan, where an invoice for it stands.
+func planStart(invoices []stores.Invoice, plan string) (time.Time, bool) {
+	var start time.Time
+	for _, inv := range invoices {
+		if inv.Plan == plan && inv.Status != stores.InvoiceVoid && (start.IsZero() || inv.PeriodStart.Before(start)) {
+			start = inv.PeriodStart
+		}
+	}
+	return start, !start.IsZero()
 }
 
 // reconcile moves the renter to the status their overdue invoices call for and returns
@@ -208,36 +250,38 @@ func (s *Service) IssueNextInvoice(ctx context.Context, r stores.Renter, now tim
 	return s.issueInvoice(ctx, r, nextPeriodStart(invoices, now), now)
 }
 
-// issueInvoice makes the renter's invoice for the month from start: the plan's
-// price, the tax rule, the credit they hold; numbered, rendered and stored.
+// issueInvoice makes the renter's invoice for the month from start at the plan's
+// price, or the price of the plan they move down to when the month begins.
 func (s *Service) issueInvoice(ctx context.Context, r stores.Renter, start, now time.Time) (stores.Invoice, error) {
-	plan, err := s.store.Plan(r.Plan)
-	if err != nil {
-		return stores.Invoice{}, fmt.Errorf("the plan %q is gone: %w", r.Plan, err)
+	key := r.Plan
+	if r.NextPlan != "" {
+		key = r.NextPlan
 	}
-	if r, err = s.store.Renter(r.ID); err != nil {
+	plan, err := s.store.Plan(key)
+	if err != nil {
+		return stores.Invoice{}, fmt.Errorf("the plan %q is gone: %w", key, err)
+	}
+	inv := stores.Invoice{PeriodStart: start, PeriodEnd: start.AddDate(0, 1, 0), Plan: plan.Key, PlanName: plan.Name, Net: plan.Price}
+	return s.issue(ctx, r, plan, inv, now)
+}
+
+// issue completes the invoice, given its period, plan and net amount, with the
+// tax rule and the credit the renter holds; numbered, rendered and stored.
+func (s *Service) issue(ctx context.Context, r stores.Renter, plan stores.Plan, inv stores.Invoice, now time.Time) (stores.Invoice, error) {
+	r, err := s.store.Renter(r.ID)
+	if err != nil {
 		return stores.Invoice{}, err
 	}
 	rate, note := TaxRule(s.cfg.Billing.Tax).Apply(r.Country, r.TaxID)
-	inv := stores.Invoice{
-		Renter:      r.ID,
-		PeriodStart: start,
-		PeriodEnd:   start.AddDate(0, 1, 0),
-		Plan:        plan.Key,
-		PlanName:    plan.Name,
-		Currency:    s.cfg.Billing.Currency,
-		Net:         plan.Price,
-		TaxRate:     rate,
-		Tax:         taxOn(plan.Price, rate),
-		TaxNote:     note,
-	}
+	inv.Renter, inv.Currency = r.ID, s.cfg.Billing.Currency
+	inv.TaxRate, inv.Tax, inv.TaxNote = rate, taxOn(inv.Net, rate), note
 	inv.CreditApplied = min(r.Credit, inv.Net+inv.Tax)
 	inv, err = s.store.CreateInvoice(inv)
 	if err != nil {
 		return stores.Invoice{}, err
 	}
 	// The renter has at least the lead time to pay, however late the invoice comes.
-	due := start
+	due := inv.PeriodStart
 	if soonest := now.Add(s.cfg.Billing.LeadTime.Or(stores.DefaultLeadTime)); due.Before(soonest) {
 		due = soonest
 	}

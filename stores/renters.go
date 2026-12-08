@@ -63,6 +63,7 @@ type Renter struct {
 	Handle          string       `json:"handle"`
 	EmailVerifiedAt time.Time    `json:"emailVerifiedAt,omitzero"`
 	Plan            string       `json:"plan"`
+	NextPlan        string       `json:"nextPlan,omitempty"` // the plan a downgrade moves to when the period ends
 	ConnectKey      string       `json:"connectKey,omitempty"`
 	Status          RenterStatus `json:"status"`
 	StatusSince     time.Time    `json:"statusSince"`
@@ -211,7 +212,7 @@ func nullTime(t time.Time) *time.Time {
 }
 
 const renterColumns = `
-	r.id, r.email, r.handle, r.email_verified_at, r.plan, r.connect_key, r.status, r.status_since,
+	r.id, r.email, r.handle, r.email_verified_at, r.plan, r.next_plan, r.connect_key, r.status, r.status_since,
 	r.billing_name, r.billing_address, r.country, r.tax_id, r.stripe_customer,
 	COALESCE(r.deposit_index, 0), COALESCE(r.deposit_address, ''), r.credit,
 	r.terms_version, r.terms_accepted_at, r.created_at, r.notes
@@ -221,7 +222,7 @@ const renterColumns = `
 // scanRenter reads a renter from a row of renterColumns.
 func scanRenter(row pgx.Row) (r Renter, err error) {
 	var verified, accepted *time.Time
-	err = row.Scan(&r.ID, &r.Email, &r.Handle, &verified, &r.Plan, &r.ConnectKey, &r.Status, &r.StatusSince,
+	err = row.Scan(&r.ID, &r.Email, &r.Handle, &verified, &r.Plan, &r.NextPlan, &r.ConnectKey, &r.Status, &r.StatusSince,
 		&r.BillingName, &r.BillingAddress, &r.Country, &r.TaxID, &r.StripeCustomer,
 		&r.DepositIndex, &r.DepositAddress, &r.Credit,
 		&r.TermsVersion, &accepted, &r.CreatedAt, &r.Notes)
@@ -299,11 +300,11 @@ func (db *Database) UpdateRenter(r Renter) error {
 		const query = `
 			UPDATE renters SET
 				email = $2, plan = $3, connect_key = $4, billing_name = $5, billing_address = $6, country = $7,
-				tax_id = $8, stripe_customer = $9, terms_version = $10, terms_accepted_at = $11, notes = $12
+				tax_id = $8, stripe_customer = $9, terms_version = $10, terms_accepted_at = $11, notes = $12, next_plan = $13
 			WHERE id = $1
 		`
 		tag, err := tx.Exec(ctx, query, r.ID, NormalizeEmail(r.Email), r.Plan, r.ConnectKey, r.BillingName, r.BillingAddress, strings.ToUpper(r.Country),
-			r.TaxID, r.StripeCustomer, r.TermsVersion, nullTime(r.TermsAcceptedAt), r.Notes)
+			r.TaxID, r.StripeCustomer, r.TermsVersion, nullTime(r.TermsAcceptedAt), r.Notes, r.NextPlan)
 		if isUniqueViolation(err) {
 			return ErrRenterExists
 		} else if err != nil {
