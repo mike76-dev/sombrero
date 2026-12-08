@@ -23,10 +23,19 @@ func (t TaxRule) Apply(country, taxID string) (rate int, note string) {
 		return 0, t.BusinessNote
 	}
 	percent, ok := t.Rates[country]
-	if !ok {
-		percent = t.Rates[t.Home]
+	switch {
+	case ok:
+		return int(math.Round(percent * 100)), ""
+	case t.OtherRate != nil:
+		return int(math.Round(*t.OtherRate * 100)), t.OtherNote
+	default:
+		return int(math.Round(t.Rates[t.Home] * 100)), ""
 	}
-	return int(math.Round(percent * 100)), ""
+}
+
+// Tax is what the rule charges a renter in the country, with or without a tax ID.
+func (s *Service) Tax(country, taxID string) (rate int, note string) {
+	return TaxRule(s.cfg.Billing.Tax).Apply(country, taxID)
 }
 
 // taxOn is the tax on the net amount at the rate, rounded half up.

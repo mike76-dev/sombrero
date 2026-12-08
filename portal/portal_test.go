@@ -33,6 +33,13 @@ func newFakeService() *fakeService {
 	return &fakeService{renters: map[string]stores.Renter{}, tokens: map[string]string{}, password: map[string]string{}}
 }
 
+func (f *fakeService) Tax(country, taxID string) (int, string) {
+	if country == "DE" {
+		return 1900, ""
+	}
+	return 0, "Outside the area."
+}
+
 func (f *fakeService) Plans() ([]stores.Plan, error) {
 	return []stores.Plan{{Key: "small", Name: "Small", QuotaBytes: 50e9, Price: 900, MaxMembers: 3, MaxWorkgroups: 1, Active: true}}, nil
 }
@@ -304,6 +311,12 @@ func TestSettings(t *testing.T) {
 	}
 	if !got.Signup || got.Currency != "EUR" || got.TermsVersion != "2027-01" || len(got.Plans) != 1 || got.Plans[0].Key != "small" {
 		t.Errorf("want the settings with the plan, got %+v", got)
+	}
+	if w := call(h, http.MethodGet, "/tax?country=DE", nil, nil); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"rate":1900`) {
+		t.Errorf("GET /tax for DE: want the rate, got %d (%s)", w.Code, w.Body.String())
+	}
+	if w := call(h, http.MethodGet, "/tax?country=US&taxID=1", nil, nil); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"note":"Outside the area."`) {
+		t.Errorf("GET /tax for US: want the note, got %d (%s)", w.Code, w.Body.String())
 	}
 }
 

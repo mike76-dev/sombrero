@@ -33,6 +33,7 @@ const (
 // Service is the part of the hosted service the renter area works through.
 type Service interface {
 	Plans() ([]stores.Plan, error)
+	Tax(country, taxID string) (rate int, note string)
 	Signup(ctx context.Context, req service.SignupRequest) (stores.Renter, error)
 	VerifyEmail(ctx context.Context, token string, now time.Time) (stores.Renter, error)
 	ResendVerification(ctx context.Context, email string) error
@@ -130,6 +131,7 @@ type Handler struct {
 func New(svc Service, cfg stores.ServiceConfig) *Handler {
 	h := &Handler{router: httprouter.New(), svc: svc, cfg: cfg, sessions: map[string]session{}, now: time.Now}
 	h.router.GET("/settings", h.settingsHandler)
+	h.router.GET("/tax", h.taxHandler)
 	h.router.POST("/signup", h.signupHandler)
 	h.router.POST("/verify", h.verifyHandler)
 	h.router.POST("/resend", h.resendHandler)
@@ -288,6 +290,20 @@ func (h *Handler) settingsHandler(w http.ResponseWriter, req *http.Request, _ ht
 		plans = []stores.Plan{}
 	}
 	writeJSON(w, Settings{Signup: h.cfg.Signup, Currency: h.cfg.Billing.Currency, TermsVersion: h.cfg.TermsVersion, Share: h.cfg.Share, Plans: plans})
+}
+
+// TaxInfo is what the signup shows a visitor about the tax on the prices: the
+// rate in hundredths of a percent, and the note printed on the invoice.
+type TaxInfo struct {
+	Rate int    `json:"rate"`
+	Note string `json:"note,omitempty"`
+}
+
+// taxHandler answers GET /tax?country=XX&taxID=... for the country and whether a tax ID is given.
+func (h *Handler) taxHandler(w http.ResponseWriter, req *http.Request, _ httprouter.Params) {
+	q := req.URL.Query()
+	rate, note := h.svc.Tax(strings.TrimSpace(q.Get("country")), strings.TrimSpace(q.Get("taxID")))
+	writeJSON(w, TaxInfo{Rate: rate, Note: note})
 }
 
 func (h *Handler) signupHandler(w http.ResponseWriter, req *http.Request, _ httprouter.Params) {

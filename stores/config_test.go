@@ -495,7 +495,7 @@ func TestReadConfigServiceSection(t *testing.T) {
 	}
 
 	const indexd = "  indexdAdmin:\n    address: http://127.0.0.1:9970\n    password: secret\n"
-	const tax = "    tax:\n      home: DE\n      rates:\n        DE: 19\n      businessArea: [AT, FR]\n      businessNote: Reverse charge.\n"
+	const tax = "    tax:\n      home: DE\n      rates:\n        DE: 19\n      otherRate: 0\n      otherNote: Outside the area.\n      businessArea: [AT, FR]\n      businessNote: Reverse charge.\n"
 	const service = "service:\n  enabled: true\n  share: shared\n" + indexd + "  billing:\n    currency: EUR\n    grace: 72h\n" + tax
 	write("api:\n  password: hunter2\n" + service)
 	cfg, err = ReadConfig(dir)
@@ -506,7 +506,7 @@ func TestReadConfigServiceSection(t *testing.T) {
 	if !cfg.Service.Enabled || cfg.Service.Share != "shared" || b.Currency != "EUR" || cfg.Service.IndexdAdmin.Address != "http://127.0.0.1:9970" || cfg.Service.IndexdAdmin.Password != "secret" {
 		t.Errorf("want the section read, got %+v", cfg.Service)
 	}
-	if b.Grace.Or(DefaultGrace) != 72*time.Hour || b.LeadTime.Or(DefaultLeadTime) != DefaultLeadTime || b.Tax.Rates["DE"] != 19 || len(b.Tax.BusinessArea) != 2 {
+	if b.Grace.Or(DefaultGrace) != 72*time.Hour || b.LeadTime.Or(DefaultLeadTime) != DefaultLeadTime || b.Tax.Rates["DE"] != 19 || len(b.Tax.BusinessArea) != 2 || b.Tax.OtherRate == nil || *b.Tax.OtherRate != 0 || b.Tax.OtherNote == "" {
 		t.Errorf("want the periods and the tax rule read with defaults for the rest, got %+v", b)
 	}
 
@@ -529,6 +529,7 @@ func TestReadConfigServiceSection(t *testing.T) {
 		"a bad currency":              "api:\n  password: hunter2\nservice:\n  enabled: true\n  share: shared\n" + indexd + "  billing:\n    currency: euro\n" + tax,
 		"no indexd":                   "api:\n  password: hunter2\nservice:\n  enabled: true\n  share: shared\n  billing:\n    currency: EUR\n" + tax,
 		"no home rate":                "api:\n  password: hunter2\nservice:\n  enabled: true\n  share: shared\n" + indexd + "  billing:\n    currency: EUR\n    tax:\n      home: DE\n      rates:\n        AT: 20\n",
+		"a bad other rate":            "api:\n  password: hunter2\nservice:\n  enabled: true\n  share: shared\n" + indexd + "  billing:\n    currency: EUR\n    tax:\n      home: DE\n      rates:\n        DE: 19\n      otherRate: 100\n",
 		"no tax rule":                 "api:\n  password: hunter2\nservice:\n  enabled: true\n  share: shared\n" + indexd + "  billing:\n    currency: EUR\n",
 		"a bad period":                "api:\n  password: hunter2\nservice:\n  enabled: true\n  share: shared\n" + indexd + "  billing:\n    currency: EUR\n    grace: soon\n" + tax,
 		"signup without a public URL": "api:\n  password: hunter2\nservice:\n  enabled: true\n  signup: true\n  share: shared\n" + indexd + "  billing:\n    currency: EUR\n" + tax,

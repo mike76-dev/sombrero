@@ -1,6 +1,6 @@
 import { FormEvent, useEffect, useMemo, useRef, useState } from 'react'
-import { Settings, describe, signup } from './api'
-import { countries } from '../countries'
+import { Settings, TaxInfo, describe, signup, tax } from './api'
+import { countries, countryName } from '../countries'
 import { formatBytes, formatMoney } from '../format'
 import { href, pathFor } from './route'
 
@@ -9,6 +9,7 @@ export function SignupPage({ config }: { config: Settings }) {
   const [password, setPassword] = useState('')
   const [repeat, setRepeat] = useState('')
   const [plan, setPlan] = useState(config.plans[0]?.key ?? '')
+  const chosenPlan = config.plans.find((p) => p.key === plan)
   const [handle, setHandle] = useState('')
   const [billingName, setBillingName] = useState('')
   const [billingAddress, setBillingAddress] = useState('')
@@ -19,6 +20,25 @@ export function SignupPage({ config }: { config: Settings }) {
   const [done, setDone] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const list = useMemo(countries, [])
+
+  // The tax on the prices follows the country and whether a tax ID is given.
+  const [taxInfo, setTaxInfo] = useState<TaxInfo | null>(null)
+  const business = taxID.trim() !== ''
+  useEffect(() => {
+    if (!country) {
+      setTaxInfo(null)
+      return
+    }
+    let stale = false
+    tax(country, business ? 'given' : '')
+      .then((t) => {
+        if (!stale) setTaxInfo(t)
+      })
+      .catch(() => setTaxInfo(null))
+    return () => {
+      stale = true
+    }
+  }, [country, business])
 
   // The browser reports what is missing or malformed on submit; the two checks
   // it cannot make on its own are handed to it as custom validity.
@@ -90,6 +110,13 @@ export function SignupPage({ config }: { config: Settings }) {
             </label>
           ))}
         </div>
+        {taxInfo && (
+          <span className="muted field-hint">
+            {taxInfo.rate > 0
+              ? `For ${countryName(country)}, ${(taxInfo.rate / 100).toLocaleString(undefined, { maximumFractionDigits: 2 })} % tax is added: ${chosenPlan ? `${chosenPlan.name} costs ${formatMoney(chosenPlan.price + Math.floor((chosenPlan.price * taxInfo.rate + 5000) / 10000), config.currency)} per month including tax.` : ''}`
+              : `No tax is added for ${countryName(country)}.${taxInfo.note ? ' ' + taxInfo.note : ''}`}
+          </span>
+        )}
       </div>
 
       <div className="renter-grid">

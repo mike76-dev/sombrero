@@ -92,6 +92,17 @@ export function settings(): Promise<Settings> {
   return call<Settings>('/settings')
 }
 
+// TaxInfo is the tax on the prices for a country: the rate in hundredths of a
+// percent, and the note the invoice carries where none or a special one applies.
+export interface TaxInfo {
+  rate: number
+  note?: string
+}
+
+export function tax(country: string, taxID: string): Promise<TaxInfo> {
+  return call<TaxInfo>('/tax?country=' + encodeURIComponent(country) + '&taxID=' + encodeURIComponent(taxID))
+}
+
 export function signup(req: SignupRequest): Promise<Account> {
   return call<Account>('/signup', { method: 'POST', body: req })
 }

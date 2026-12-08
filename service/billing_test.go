@@ -34,6 +34,19 @@ func TestTaxRule(t *testing.T) {
 			t.Errorf("Apply(%q, %q): want %d %q, got %d %q", c.country, c.taxID, c.rate, c.note, rate, note)
 		}
 	}
+	// With a rate for other countries, a country without a rate of its own takes it, whoever the customer is.
+	zero := 0.0
+	other := rule
+	other.OtherRate, other.OtherNote = &zero, "Not subject to tax here."
+	for _, c := range []struct {
+		country, taxID string
+		rate           int
+		note           string
+	}{{"US", "", 0, "Not subject to tax here."}, {"US", "12-3456789", 0, "Not subject to tax here."}, {"AT", "", 2000, ""}, {"DE", "", 1900, ""}} {
+		if rate, note := other.Apply(c.country, c.taxID); rate != c.rate || note != c.note {
+			t.Errorf("Apply(%q, %q) with a rate for other countries: want %d %q, got %d %q", c.country, c.taxID, c.rate, c.note, rate, note)
+		}
+	}
 	exempt := TaxRule(stores.TaxConfig{Exempt: true, ExemptNote: "No tax is charged."})
 	if rate, note := exempt.Apply("DE", ""); rate != 0 || note != "No tax is charged." {
 		t.Errorf("an exempt rule: want 0 and the note, got %d %q", rate, note)

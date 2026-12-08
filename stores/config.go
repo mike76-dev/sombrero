@@ -509,10 +509,13 @@ type TaxConfig struct {
 	Exempt     bool   `yaml:"exempt,omitempty"`
 	ExemptNote string `yaml:"exemptNote,omitempty"`
 
-	// Home is the operator's country; Rates are percentages by country, the
-	// home rate standing in for a country without one.
-	Home  string             `yaml:"home,omitempty"`
-	Rates map[string]float64 `yaml:"rates,omitempty"`
+	// Home is the operator's country; Rates are percentages by country. A country
+	// without one is charged OtherRate with OtherNote, or the home rate where
+	// OtherRate is not set.
+	Home      string             `yaml:"home,omitempty"`
+	Rates     map[string]float64 `yaml:"rates,omitempty"`
+	OtherRate *float64           `yaml:"otherRate,omitempty"`
+	OtherNote string             `yaml:"otherNote,omitempty"`
 
 	// A business customer with a tax ID in a country of BusinessArea other than
 	// Home pays no tax and is told why by BusinessNote.
@@ -670,6 +673,9 @@ func (t TaxConfig) check() error {
 		if !countryCodePattern.MatchString(country) || rate < 0 || rate >= 100 {
 			return fmt.Errorf("tax rates are percentages by two-letter country code, got %q: %v", country, rate)
 		}
+	}
+	if t.OtherRate != nil && (*t.OtherRate < 0 || *t.OtherRate >= 100) {
+		return fmt.Errorf("the tax rate for other countries is a percentage, got %v", *t.OtherRate)
 	}
 	for _, country := range t.BusinessArea {
 		if !countryCodePattern.MatchString(country) {
