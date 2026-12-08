@@ -20,6 +20,20 @@ export function SignupPage({ config }: { config: Settings }) {
   const [error, setError] = useState<string | null>(null)
   const list = useMemo(countries, [])
 
+  // The browser reports what is missing or malformed on submit; the two checks
+  // it cannot make on its own are handed to it as custom validity.
+  const short = password !== '' && password.length < 8
+  const mismatch = repeat !== '' && repeat !== password
+  const badHandle = handle !== '' && !/^[a-z0-9]{3,20}$/.test(handle)
+  const passwordRef = useRef<HTMLInputElement>(null)
+  const repeatRef = useRef<HTMLInputElement>(null)
+  const handleRef = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    passwordRef.current?.setCustomValidity(short ? 'The password needs at least 8 characters.' : '')
+    repeatRef.current?.setCustomValidity(mismatch ? 'The passwords do not match.' : '')
+    handleRef.current?.setCustomValidity(badHandle ? 'A handle is 3 to 20 lower-case letters and digits.' : '')
+  }, [short, mismatch, badHandle])
+
   if (!config.signup) {
     return (
       <div className="renter-form">
@@ -57,20 +71,6 @@ export function SignupPage({ config }: { config: Settings }) {
       </div>
     )
   }
-
-  // The browser reports what is missing or malformed on submit; the two checks
-  // it cannot make on its own are handed to it as custom validity.
-  const short = password !== '' && password.length < 8
-  const mismatch = repeat !== '' && repeat !== password
-  const badHandle = handle !== '' && !/^[a-z0-9]{3,20}$/.test(handle)
-  const passwordRef = useRef<HTMLInputElement>(null)
-  const repeatRef = useRef<HTMLInputElement>(null)
-  const handleRef = useRef<HTMLInputElement>(null)
-  useEffect(() => {
-    passwordRef.current?.setCustomValidity(short ? 'The password needs at least 8 characters.' : '')
-    repeatRef.current?.setCustomValidity(mismatch ? 'The passwords do not match.' : '')
-    handleRef.current?.setCustomValidity(badHandle ? 'A handle is 3 to 20 lower-case letters and digits.' : '')
-  }, [short, mismatch, badHandle])
 
   return (
     <form className="renter-form" onSubmit={submit}>
