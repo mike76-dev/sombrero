@@ -139,8 +139,14 @@ func (s *Service) activate(ctx context.Context, r stores.Renter, invoices []stor
 	return s.setStatus(ctx, r, stores.RenterActive)
 }
 
-// SetRenterStatus moves the renter by the operator's hand, recorded like a move of the ladder's.
+// SetRenterStatus moves the renter by the operator's hand, recorded like a move of
+// the ladder's; one activated before their first payment is provisioned on the way.
 func (s *Service) SetRenterStatus(ctx context.Context, r stores.Renter, status stores.RenterStatus) error {
+	if status == stores.RenterActive && (r.Status == stores.RenterPending || r.Status == stores.RenterAwaitingPayment) {
+		if err := s.Provision(ctx, r); err != nil {
+			return err
+		}
+	}
 	_, err := s.setStatus(ctx, r, status)
 	return err
 }

@@ -228,6 +228,28 @@ func TestProvisionOnPayment(t *testing.T) {
 	}
 }
 
+func TestActivateByOperator(t *testing.T) {
+	s, db, _, _, _ := newService(t)
+	s.cfg.Signup = true
+	s.SetMailer(&recordingMailer{})
+	ctx := context.Background()
+
+	r, err := s.Signup(ctx, signupRequest)
+	if err != nil {
+		t.Fatalf("Signup: %v", err)
+	}
+	if err := s.SetRenterStatus(ctx, r, stores.RenterActive); err != nil {
+		t.Fatalf("SetRenterStatus: %v", err)
+	}
+	got, _ := db.Renter(r.ID)
+	if got.Status != stores.RenterActive || got.ConnectKey == "" {
+		t.Fatalf("want the renter active with a connect key, got %+v", got)
+	}
+	if wgs, _ := db.RenterWorkgroups(r.ID); len(wgs) != 1 || wgs[0].Name != "bobcorp" {
+		t.Fatalf("want the first workgroup provisioned, got %+v", wgs)
+	}
+}
+
 // TestMembers verifies adding, listing, renaming the password of and removing
 // members, and the checks on their names and passwords.
 func TestMembers(t *testing.T) {
