@@ -51,6 +51,7 @@ export function HomePage({ account, config, onLogout, onExpired }: { account: Ac
   const [list, setList] = useState<Invoice[] | null>(null)
   const [error, setError] = useState<string | null>(null)
 
+  // The list follows the account: a refreshed account may have paid or received an invoice.
   useEffect(() => {
     invoices()
       .then(setList)
@@ -58,7 +59,7 @@ export function HomePage({ account, config, onLogout, onExpired }: { account: Ac
         if (e instanceof PortalError && e.status === 401) onExpired()
         else setError(describe(e))
       })
-  }, [onExpired])
+  }, [account, onExpired])
 
   return (
     <div className="renter-home">

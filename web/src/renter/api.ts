@@ -119,8 +119,9 @@ export function setPassword(token: string, password: string): Promise<void> {
   return call('/password', { method: 'POST', body: { token, password } })
 }
 
-export function me(): Promise<Account> {
-  return call<Account>('/me')
+// me is the logged-in renter, or null where there is none.
+export async function me(): Promise<Account | null> {
+  return (await call<Account | undefined>('/me')) ?? null
 }
 
 export type InvoiceStatus = 'open' | 'paid' | 'overdue' | 'void' | 'refunded'

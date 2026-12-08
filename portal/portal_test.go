@@ -312,8 +312,11 @@ func TestSignupAndVerify(t *testing.T) {
 		}
 	}
 
-	if w := call(h, http.MethodGet, "/me", nil, nil); w.Code != http.StatusUnauthorized {
-		t.Errorf("GET /me before a login: want 401, got %d", w.Code)
+	if w := call(h, http.MethodGet, "/me", nil, nil); w.Code != http.StatusNoContent || len(w.Result().Cookies()) != 0 {
+		t.Errorf("GET /me before a login: want 204 and no cookie, got %d, %v", w.Code, w.Result().Cookies())
+	}
+	if w := call(h, http.MethodGet, "/invoices", nil, nil); w.Code != http.StatusUnauthorized {
+		t.Errorf("GET /invoices before a login: want 401, got %d", w.Code)
 	}
 	if w := call(h, http.MethodPost, "/verify", map[string]string{"token": "bogus"}, nil); w.Code != http.StatusNotFound {
 		t.Errorf("a bad token: want 404, got %d", w.Code)
@@ -358,8 +361,12 @@ func TestLoginAndReset(t *testing.T) {
 
 	// Time runs out on the session.
 	h.now = func() time.Time { return time.Now().Add(sessionLifetime + time.Minute) }
-	if w := call(h, http.MethodGet, "/me", nil, in); w.Code != http.StatusUnauthorized {
-		t.Errorf("GET /me after the lifetime: want 401, got %d", w.Code)
+	// The stale cookie goes with the answer, so that the browser stops sending it.
+	if w := call(h, http.MethodGet, "/me", nil, in); w.Code != http.StatusNoContent || len(w.Result().Cookies()) != 1 || w.Result().Cookies()[0].MaxAge >= 0 {
+		t.Errorf("GET /me after the lifetime: want 204 clearing the cookie, got %d, %v", w.Code, w.Result().Cookies())
+	}
+	if w := call(h, http.MethodGet, "/invoices", nil, in); w.Code != http.StatusUnauthorized || len(w.Result().Cookies()) != 1 {
+		t.Errorf("GET /invoices after the lifetime: want 401 clearing the cookie, got %d, %v", w.Code, w.Result().Cookies())
 	}
 	h.now = time.Now
 
@@ -367,8 +374,8 @@ func TestLoginAndReset(t *testing.T) {
 	if w := call(h, http.MethodPost, "/logout", nil, in); w.Code != http.StatusNoContent {
 		t.Errorf("logout: want 204, got %d", w.Code)
 	}
-	if w := call(h, http.MethodGet, "/me", nil, in); w.Code != http.StatusUnauthorized {
-		t.Errorf("GET /me after the logout: want 401, got %d", w.Code)
+	if w := call(h, http.MethodGet, "/me", nil, in); w.Code != http.StatusNoContent {
+		t.Errorf("GET /me after the logout: want 204, got %d", w.Code)
 	}
 
 	if w := call(h, http.MethodPost, "/reset", map[string]string{"email": "alice@example.com"}, nil); w.Code != http.StatusNoContent || len(f.resets) != 1 {

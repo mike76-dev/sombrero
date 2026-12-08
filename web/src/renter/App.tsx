@@ -1,5 +1,5 @@
 import { ReactNode, useCallback, useEffect, useState } from 'react'
-import { Account, PortalError, Settings, logout, me, settings } from './api'
+import { Account, PortalError, Settings, describe, logout, me, settings } from './api'
 import { ThemeButton, useTheme } from '../theme'
 import { useRoute } from './route'
 import { HomePage, InvoicePage } from './HomePage'
@@ -14,6 +14,7 @@ export default function App() {
   const [theme, toggleTheme] = useTheme()
   const [session, setSession] = useState<Session>({ state: 'loading' })
   const [config, setConfig] = useState<Settings | null>(null)
+  const [failure, setFailure] = useState<string | null>(null)
   const route = useRoute()
 
   useEffect(() => {
@@ -21,12 +22,13 @@ export default function App() {
       .then(setConfig)
       .catch((e) => {
         if (e instanceof PortalError && e.status === 404) setSession({ state: 'off' })
+        else setFailure(describe(e))
       })
     me()
-      .then((account) => setSession({ state: 'in', account }))
+      .then((account) => setSession(account ? { state: 'in', account } : { state: 'out' }))
       .catch((e) => {
         if (e instanceof PortalError && e.status === 404) setSession({ state: 'off' })
-        else setSession({ state: 'out' })
+        else setFailure(describe(e))
       })
   }, [])
 
@@ -36,6 +38,31 @@ export default function App() {
   }, [])
   const signedIn = useCallback((account: Account) => setSession({ state: 'in', account }), [])
 
+  // A renter coming back to the tab, from paying elsewhere for one, sees the account as it stands now.
+  useEffect(() => {
+    if (session.state !== 'in') return
+    const refresh = () => {
+      if (document.visibilityState !== 'visible') return
+      me()
+        .then((account) => (account ? signedIn(account) : expired()))
+        .catch(() => undefined)
+    }
+    document.addEventListener('visibilitychange', refresh)
+    window.addEventListener('focus', refresh)
+    return () => {
+      document.removeEventListener('visibilitychange', refresh)
+      window.removeEventListener('focus', refresh)
+    }
+  }, [session.state, signedIn, expired])
+
+  if (failure) {
+    return (
+      <Frame theme={theme} toggleTheme={toggleTheme}>
+        <div className="banner banner-error">The renter area could not be loaded: {failure}</div>
+        <p className="muted">Please try again in a minute.</p>
+      </Frame>
+    )
+  }
   if (session.state === 'loading' || (session.state !== 'off' && !config)) return null
   if (session.state === 'off' || !config) {
     return (

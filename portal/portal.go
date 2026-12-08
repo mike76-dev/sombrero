@@ -134,7 +134,7 @@ func New(svc Service, cfg stores.ServiceConfig) *Handler {
 	h.router.POST("/logout", h.logoutHandler)
 	h.router.POST("/reset", h.resetHandler)
 	h.router.POST("/password", h.passwordHandler)
-	h.router.GET("/me", h.withSession(h.meHandler))
+	h.router.GET("/me", h.meHandler)
 	h.router.GET("/invoices", h.withSession(h.invoicesHandler))
 	h.router.GET("/invoices/:number", h.withSession(h.invoiceHandler))
 	h.router.GET("/invoices/:number/pdf", h.withSession(h.invoicePDFHandler))
@@ -352,7 +352,7 @@ func (h *Handler) logoutHandler(w http.ResponseWriter, req *http.Request, _ http
 		delete(h.sessions, c.Value)
 		h.mu.Unlock()
 	}
-	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Path: "/renter", MaxAge: -1, HttpOnly: true})
+	clearSession(w)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -385,8 +385,12 @@ func (h *Handler) passwordHandler(w http.ResponseWriter, req *http.Request, _ ht
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (h *Handler) meHandler(w http.ResponseWriter, req *http.Request, _ httprouter.Params, r stores.Renter) {
-	writeJSON(w, accountOf(r))
+// meHandler tells the page who is logged in: nobody is 204, not a failure, since the
+// page asks on every load and the rate limiter counts the failures of the area.
+func (h *Handler) meHandler(w http.ResponseWriter, req *http.Request, _ httprouter.Params) {
+	h.withSession(func(w http.ResponseWriter, _ *http.Request, _ httprouter.Params, r stores.Renter) {
+		writeJSON(w, accountOf(r))
+	}, http.StatusNoContent)(w, req, nil)
 }
 
 // InvoiceInfo is an invoice as the renter sees it: the amounts and dates, not the bookkeeping.
@@ -457,24 +461,39 @@ func (h *Handler) invoicePDFHandler(w http.ResponseWriter, req *http.Request, ps
 // sessionHandle is a handler of a logged-in renter, given the renter as the store has them now.
 type sessionHandle func(w http.ResponseWriter, req *http.Request, ps httprouter.Params, r stores.Renter)
 
-// withSession answers 401 where the request carries no live session.
-func (h *Handler) withSession(next sessionHandle) httprouter.Handle {
+// withSession answers 401, or the status given instead, where the request carries
+// no live session, and takes the browser's cookie away so that it stops asking.
+func (h *Handler) withSession(next sessionHandle, missing ...int) httprouter.Handle {
+	status := http.StatusUnauthorized
+	if len(missing) > 0 {
+		status = missing[0]
+	}
 	return func(w http.ResponseWriter, req *http.Request, ps httprouter.Params) {
 		id, ok := h.authenticate(req)
-		if !ok {
-			writeError(w, "not logged in", http.StatusUnauthorized)
-			return
+		if ok {
+			r, err := h.svc.Renter(id)
+			if err == nil {
+				next(w, req, ps, r)
+				return
+			} else if !errors.Is(err, stores.ErrNotFound) {
+				h.writeServiceError(w, err)
+				return
+			}
 		}
-		r, err := h.svc.Renter(id)
-		if errors.Is(err, stores.ErrNotFound) {
-			writeError(w, "not logged in", http.StatusUnauthorized)
-			return
-		} else if err != nil {
-			h.writeServiceError(w, err)
-			return
+		if _, err := req.Cookie(sessionCookie); err == nil {
+			clearSession(w)
 		}
-		next(w, req, ps, r)
+		if status == http.StatusNoContent {
+			w.WriteHeader(status)
+		} else {
+			writeError(w, "not logged in", status)
+		}
 	}
+}
+
+// clearSession takes the session cookie away from the browser.
+func clearSession(w http.ResponseWriter) {
+	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Path: "/renter", MaxAge: -1, HttpOnly: true})
 }
 
 // setSession starts a session for the renter and hands the browser its cookie.

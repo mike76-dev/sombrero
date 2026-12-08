@@ -17,7 +17,7 @@ export function Workgroups({ account, config, onExpired }: { account: Account; c
         else setError(describe(e))
       })
   }, [onExpired])
-  useEffect(load, [load])
+  useEffect(load, [load, account])
 
   if (error) return <div className="banner banner-error">{error}</div>
   if (list === null) return <p className="muted">Loading…</p>
