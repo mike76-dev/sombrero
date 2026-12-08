@@ -123,8 +123,9 @@ func (api *API) renting(w http.ResponseWriter) (Renting, bool) {
 
 // writeServiceError maps what the store and the service refuse to a status.
 func writeServiceError(w http.ResponseWriter, err error) {
+	var ve service.ValidationError
 	switch {
-	case errors.Is(err, stores.ErrInvalidHandle), errors.Is(err, service.ErrInvalidSuffix):
+	case errors.Is(err, stores.ErrInvalidHandle), errors.Is(err, service.ErrInvalidSuffix), errors.As(err, &ve):
 		writeError(w, err.Error(), http.StatusBadRequest)
 	case errors.Is(err, stores.ErrRenterExists), errors.Is(err, stores.ErrWorkgroupExists), errors.Is(err, stores.ErrAccountExists),
 		errors.Is(err, service.ErrWorkgroupLimit), errors.Is(err, service.ErrMemberLimit), errors.Is(err, service.ErrPlanTooSmall),

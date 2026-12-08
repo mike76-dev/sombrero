@@ -10,6 +10,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -43,14 +44,39 @@ type Service interface {
 	Invoices(renter int) ([]stores.Invoice, error)
 	InvoiceByNumber(renter int, number string) (stores.Invoice, error)
 	InvoicePDF(id int) ([]byte, error)
+
+	Workgroups(renter int) ([]stores.Workgroup, error)
+	WorkgroupOf(renter int, id string) (stores.Workgroup, error)
+	CreateWorkgroup(ctx context.Context, r stores.Renter, suffix, username, password string) (stores.Workgroup, error)
+	RemoveWorkgroup(ctx context.Context, wg stores.Workgroup) error
+	Members(wg stores.Workgroup) ([]string, error)
+	AddMember(r stores.Renter, wg stores.Workgroup, username, password string) error
+	RemoveMember(wg stores.Workgroup, username string) error
+	SetMemberPassword(wg stores.Workgroup, username, password string) error
 }
 
-// Settings is what the renter area shows before anybody is logged in.
+// Settings is what the renter area shows before anybody is logged in. Share is
+// the name of the share the members connect to.
 type Settings struct {
 	Signup       bool          `json:"signup"`
 	Currency     string        `json:"currency"`
 	TermsVersion string        `json:"termsVersion,omitempty"`
+	Share        string        `json:"share"`
 	Plans        []stores.Plan `json:"plans"`
+}
+
+// WorkgroupInfo is a workgroup of the renter with the names of its members.
+type WorkgroupInfo struct {
+	UUID    string   `json:"uuid"`
+	Name    string   `json:"name"`
+	Members []string `json:"members"`
+}
+
+// memberBody is the body of the calls that make or change a member.
+type memberBody struct {
+	Suffix   string `json:"suffix"`
+	Username string `json:"username"`
+	Password string `json:"password"`
 }
 
 // Account is a renter as they see themselves.
@@ -112,7 +138,134 @@ func New(svc Service, cfg stores.ServiceConfig) *Handler {
 	h.router.GET("/invoices", h.withSession(h.invoicesHandler))
 	h.router.GET("/invoices/:number", h.withSession(h.invoiceHandler))
 	h.router.GET("/invoices/:number/pdf", h.withSession(h.invoicePDFHandler))
+	h.router.GET("/workgroups", h.withSession(h.workgroupsHandler))
+	h.router.POST("/workgroups", h.withSession(h.managing(h.createWorkgroupHandler)))
+	h.router.DELETE("/workgroups/:uuid", h.withSession(h.managing(h.removeWorkgroupHandler)))
+	h.router.POST("/workgroups/:uuid/members", h.withSession(h.managing(h.addMemberHandler)))
+	h.router.DELETE("/workgroups/:uuid/members/:username", h.withSession(h.managing(h.removeMemberHandler)))
+	h.router.PUT("/workgroups/:uuid/members/:username/password", h.withSession(h.managing(h.memberPasswordHandler)))
 	return h
+}
+
+// managing answers 409 unless the subscription is one whose workgroups and
+// members may be changed: a paid one, or one still within its grace period.
+func (h *Handler) managing(next sessionHandle) sessionHandle {
+	return func(w http.ResponseWriter, req *http.Request, ps httprouter.Params, r stores.Renter) {
+		switch r.Status {
+		case stores.RenterActive, stores.RenterPastDue:
+			next(w, req, ps, r)
+		default:
+			writeError(w, "the subscription is not active", http.StatusConflict)
+		}
+	}
+}
+
+func (h *Handler) workgroupsHandler(w http.ResponseWriter, req *http.Request, _ httprouter.Params, r stores.Renter) {
+	wgs, err := h.svc.Workgroups(r.ID)
+	if err != nil {
+		h.writeServiceError(w, err)
+		return
+	}
+	infos := make([]WorkgroupInfo, 0, len(wgs))
+	for _, wg := range wgs {
+		members, err := h.svc.Members(wg)
+		if err != nil {
+			h.writeServiceError(w, err)
+			return
+		}
+		if members == nil {
+			members = []string{}
+		}
+		infos = append(infos, WorkgroupInfo{UUID: wg.UUID.String(), Name: wg.Name, Members: members})
+	}
+	writeJSON(w, infos)
+}
+
+func (h *Handler) createWorkgroupHandler(w http.ResponseWriter, req *http.Request, _ httprouter.Params, r stores.Renter) {
+	var body memberBody
+	if !h.decode(w, req, &body) {
+		return
+	}
+	wg, err := h.svc.CreateWorkgroup(req.Context(), r, strings.TrimSpace(body.Suffix), body.Username, body.Password)
+	if err != nil {
+		h.writeServiceError(w, err)
+		return
+	}
+	members, err := h.svc.Members(wg)
+	if err != nil {
+		h.writeServiceError(w, err)
+		return
+	}
+	if members == nil {
+		members = []string{}
+	}
+	writeJSONStatus(w, http.StatusCreated, WorkgroupInfo{UUID: wg.UUID.String(), Name: wg.Name, Members: members})
+}
+
+// ownWorkgroup resolves the workgroup of the path for the renter, answering 404 for anybody else's.
+func (h *Handler) ownWorkgroup(w http.ResponseWriter, ps httprouter.Params, r stores.Renter) (stores.Workgroup, bool) {
+	wg, err := h.svc.WorkgroupOf(r.ID, ps.ByName("uuid"))
+	if err != nil {
+		h.writeServiceError(w, err)
+		return stores.Workgroup{}, false
+	}
+	return wg, true
+}
+
+func (h *Handler) removeWorkgroupHandler(w http.ResponseWriter, req *http.Request, ps httprouter.Params, r stores.Renter) {
+	wg, ok := h.ownWorkgroup(w, ps, r)
+	if !ok {
+		return
+	}
+	if err := h.svc.RemoveWorkgroup(req.Context(), wg); err != nil {
+		h.writeServiceError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) addMemberHandler(w http.ResponseWriter, req *http.Request, ps httprouter.Params, r stores.Renter) {
+	wg, ok := h.ownWorkgroup(w, ps, r)
+	if !ok {
+		return
+	}
+	var body memberBody
+	if !h.decode(w, req, &body) {
+		return
+	}
+	if err := h.svc.AddMember(r, wg, body.Username, body.Password); err != nil {
+		h.writeServiceError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) removeMemberHandler(w http.ResponseWriter, req *http.Request, ps httprouter.Params, r stores.Renter) {
+	wg, ok := h.ownWorkgroup(w, ps, r)
+	if !ok {
+		return
+	}
+	if err := h.svc.RemoveMember(wg, ps.ByName("username")); err != nil {
+		h.writeServiceError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) memberPasswordHandler(w http.ResponseWriter, req *http.Request, ps httprouter.Params, r stores.Renter) {
+	wg, ok := h.ownWorkgroup(w, ps, r)
+	if !ok {
+		return
+	}
+	var body memberBody
+	if !h.decode(w, req, &body) {
+		return
+	}
+	if err := h.svc.SetMemberPassword(wg, ps.ByName("username"), body.Password); err != nil {
+		h.writeServiceError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // ServeHTTP implements http.Handler.
@@ -129,7 +282,7 @@ func (h *Handler) settingsHandler(w http.ResponseWriter, req *http.Request, _ ht
 	if plans == nil {
 		plans = []stores.Plan{}
 	}
-	writeJSON(w, Settings{Signup: h.cfg.Signup, Currency: h.cfg.Billing.Currency, TermsVersion: h.cfg.TermsVersion, Plans: plans})
+	writeJSON(w, Settings{Signup: h.cfg.Signup, Currency: h.cfg.Billing.Currency, TermsVersion: h.cfg.TermsVersion, Share: h.cfg.Share, Plans: plans})
 }
 
 func (h *Handler) signupHandler(w http.ResponseWriter, req *http.Request, _ httprouter.Params) {
@@ -377,16 +530,21 @@ func (h *Handler) decode(w http.ResponseWriter, req *http.Request, v any) bool {
 func (h *Handler) writeServiceError(w http.ResponseWriter, err error) {
 	var ve service.ValidationError
 	switch {
-	case errors.As(err, &ve), errors.Is(err, stores.ErrInvalidHandle):
+	case errors.As(err, &ve), errors.Is(err, stores.ErrInvalidHandle), errors.Is(err, service.ErrInvalidSuffix):
 		writeError(w, err.Error(), http.StatusBadRequest)
 	case errors.Is(err, stores.ErrRenterLogin):
 		writeError(w, err.Error(), http.StatusUnauthorized)
 	case errors.Is(err, service.ErrSignupClosed):
 		writeError(w, err.Error(), http.StatusForbidden)
-	case errors.Is(err, stores.ErrNotFound):
+	case errors.Is(err, stores.ErrNotFound), errors.Is(err, stores.ErrAccountNotFound):
 		writeError(w, "not found", http.StatusNotFound)
-	case errors.Is(err, service.ErrHandleTaken), errors.Is(err, stores.ErrRenterExists):
+	case errors.Is(err, service.ErrHandleTaken), errors.Is(err, stores.ErrRenterExists),
+		errors.Is(err, service.ErrWorkgroupLimit), errors.Is(err, service.ErrMemberLimit),
+		errors.Is(err, stores.ErrWorkgroupExists), errors.Is(err, stores.ErrAccountExists):
 		writeError(w, err.Error(), http.StatusConflict)
+	case errors.Is(err, service.ErrIndexd), errors.Is(err, service.ErrShareUnavailable):
+		log.Printf("renter area: %v", err)
+		writeError(w, "the storage service did not answer; please try again later", http.StatusBadGateway)
 	default:
 		log.Printf("renter area: %v", err)
 		writeError(w, "internal error", http.StatusInternalServerError)

@@ -186,8 +186,9 @@ func WorkgroupName(handle, suffix string) (string, error) {
 	return handle + "-" + suffix, nil
 }
 
-// CreateWorkgroup makes the renter a workgroup named by the suffix, with its first member,
-// connected to the share with full rights for that member; a failure undoes what was made.
+// CreateWorkgroup makes the renter a workgroup named by the suffix, connected to the
+// share, with its first member where a username is given, who gets full rights on
+// the share; a failure undoes what was made.
 func (s *Service) CreateWorkgroup(ctx context.Context, r stores.Renter, suffix, username, password string) (stores.Workgroup, error) {
 	name, err := WorkgroupName(r.Handle, suffix)
 	if err != nil {
@@ -204,8 +205,13 @@ func (s *Service) CreateWorkgroup(ctx context.Context, r stores.Renter, suffix, 
 	if len(wgs) >= plan.MaxWorkgroups {
 		return stores.Workgroup{}, ErrWorkgroupLimit
 	}
-	if err := s.checkMemberLimit(r, plan); err != nil {
-		return stores.Workgroup{}, err
+	if username != "" {
+		if username, err = checkMember(username, password); err != nil {
+			return stores.Workgroup{}, err
+		}
+		if err := s.checkMemberLimit(r, plan); err != nil {
+			return stores.Workgroup{}, err
+		}
 	}
 	share, err := s.indexdShare()
 	if err != nil {
@@ -228,24 +234,66 @@ func (s *Service) CreateWorkgroup(ctx context.Context, r stores.Renter, suffix, 
 		}
 	}
 
-	if err := s.store.AddAccount(stores.Account{Username: username, Password: password, Workgroup: wg.UUID.String()}); err != nil {
-		undo()
-		return stores.Workgroup{}, err
+	if username != "" {
+		if err := s.store.AddAccount(stores.Account{Username: username, Password: password, Workgroup: wg.UUID.String()}); err != nil {
+			undo()
+			return stores.Workgroup{}, err
+		}
 	}
 	if err := s.connectWorkgroup(ctx, r, wg, share); err != nil {
 		undo()
 		return stores.Workgroup{}, err
 	}
-	if err := s.grantShare(share, wg, username); err != nil {
-		undo()
-		return stores.Workgroup{}, err
+	if username != "" {
+		if err := s.grantShare(share, wg, username); err != nil {
+			undo()
+			return stores.Workgroup{}, err
+		}
 	}
 	return wg, nil
+}
+
+// Provision gives a renter who has paid for the first time what the subscription
+// is: the connect key and the first workgroup, named after the handle and empty,
+// for the renter to add members to. A renter who has a workgroup already is left as they are.
+func (s *Service) Provision(ctx context.Context, r stores.Renter) error {
+	wgs, err := s.store.RenterWorkgroups(r.ID)
+	if err != nil {
+		return err
+	}
+	if len(wgs) > 0 {
+		return nil
+	}
+	if _, err := s.CreateWorkgroup(ctx, r, "", "", ""); err != nil {
+		return fmt.Errorf("failed to provision the first workgroup: %w", err)
+	}
+	log.Printf("Service: provisioned the workgroup %s for renter %s", r.Handle, r.Handle)
+	return nil
+}
+
+// usernamePattern is what a member's username may be: it is typed into SMB
+// clients and into the library, and separates from the workgroup by \, / and @.
+var usernamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,31}$`)
+
+// checkMember folds the username and refuses one that is malformed, or a password too short.
+func checkMember(username, password string) (string, error) {
+	username = strings.ToLower(strings.TrimSpace(username))
+	if !usernamePattern.MatchString(username) {
+		return "", ValidationError("a username is 1 to 32 lower-case letters, digits, dots, hyphens and underscores, starting with a letter or digit")
+	}
+	if err := checkPassword(password); err != nil {
+		return "", err
+	}
+	return username, nil
 }
 
 // AddMember adds an account to the renter's workgroup with full rights on the
 // share, within the plan's member limit.
 func (s *Service) AddMember(r stores.Renter, wg stores.Workgroup, username, password string) error {
+	username, err := checkMember(username, password)
+	if err != nil {
+		return err
+	}
 	plan, err := s.store.Plan(r.Plan)
 	if err != nil {
 		return err
@@ -261,6 +309,32 @@ func (s *Service) AddMember(r stores.Renter, wg stores.Workgroup, username, pass
 		return err
 	}
 	return s.grantShare(share, wg, username)
+}
+
+// Members lists the accounts of the workgroup, which the renter sees by name only.
+func (s *Service) Members(wg stores.Workgroup) ([]string, error) {
+	accs, err := s.store.FindAccounts(wg.UUID.String())
+	if err != nil {
+		return nil, err
+	}
+	names := make([]string, 0, len(accs))
+	for _, acc := range accs {
+		names = append(names, acc.Username)
+	}
+	return names, nil
+}
+
+// RemoveMember deletes the account from the workgroup, with the files it owned.
+func (s *Service) RemoveMember(wg stores.Workgroup, username string) error {
+	return s.store.RemoveAccount(username, wg.UUID.String())
+}
+
+// SetMemberPassword gives the account a new password.
+func (s *Service) SetMemberPassword(wg stores.Workgroup, username, password string) error {
+	if err := checkPassword(password); err != nil {
+		return err
+	}
+	return s.store.SetAccountPassword(username, wg.UUID.String(), password)
 }
 
 // checkMemberLimit refuses one more member when the plan has no room for it.

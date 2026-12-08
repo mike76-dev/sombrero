@@ -136,7 +136,7 @@ func TestIssueInvoiceCredit(t *testing.T) {
 func TestBill(t *testing.T) {
 	s, db, _, _, r := newService(t)
 	ctx := context.Background()
-	if _, err := s.CreateWorkgroup(ctx, r, "", "alice", "pw12345"); err != nil {
+	if _, err := s.CreateWorkgroup(ctx, r, "", "alice", "pw123456"); err != nil {
 		t.Fatalf("CreateWorkgroup: %v", err)
 	}
 	if err := db.SetRenterStatus(r.ID, stores.RenterActive); err != nil {

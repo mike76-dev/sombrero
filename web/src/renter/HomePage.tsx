@@ -3,6 +3,7 @@ import { Account, Invoice, InvoiceStatus, PortalError, RenterStatus, Settings, d
 import { countryName } from '../countries'
 import { formatDate, formatMoney } from '../format'
 import { href } from './route'
+import { Workgroups } from './Workgroups'
 
 // statusText says where the subscription stands, for the renter.
 export function statusText(status: RenterStatus): string {
@@ -135,7 +136,12 @@ export function HomePage({ account, config, onLogout, onExpired }: { account: Ac
           </tbody>
         </table>
       )}
-      <p className="muted">Workgroups and members are managed here once the subscription is active.</p>
+      <h2 className="card-title">Workgroups</h2>
+      {account.status === 'pending' || account.status === 'awaiting_payment' ? (
+        <p className="muted">The first workgroup is created when the first invoice is paid.</p>
+      ) : (
+        <Workgroups account={account} config={config} onExpired={onExpired} />
+      )}
     </div>
   )
 }

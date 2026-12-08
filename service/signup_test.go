@@ -163,6 +163,137 @@ func TestSignup(t *testing.T) {
 	}
 }
 
+// TestProvisionOnPayment verifies that paying the first invoice gives the renter
+// their connect key and an empty first workgroup and makes them active, that a
+// provisioning the indexer refuses leaves them awaiting payment to be retried,
+// and that a later payment provisions nothing anew.
+func TestProvisionOnPayment(t *testing.T) {
+	s, db, admin, conn, _ := newService(t)
+	s.cfg.Signup = true
+	s.SetMailer(&recordingMailer{})
+	ctx := context.Background()
+	now := time.Date(2027, 3, 10, 12, 0, 0, 0, time.UTC)
+
+	r, err := s.Signup(ctx, signupRequest)
+	if err != nil {
+		t.Fatalf("Signup: %v", err)
+	}
+	token, _ := db.CreateRenterToken(r.ID, stores.TokenVerify, time.Hour)
+	if _, err := s.VerifyEmail(ctx, token, now); err != nil {
+		t.Fatalf("VerifyEmail: %v", err)
+	}
+	invoices, _ := db.Invoices(r.ID)
+
+	conn.fail = errors.New("indexer unreachable")
+	if _, err := s.PayInvoice(ctx, invoices[0].ID, stores.PaidManual, "wire 1", now); err == nil {
+		t.Fatal("PayInvoice with the indexer down: want the provisioning error")
+	}
+	if got, _ := db.Renter(r.ID); got.Status != stores.RenterAwaitingPayment {
+		t.Errorf("want the renter still awaiting payment, got %s", got.Status)
+	}
+	if inv, _ := db.Invoice(invoices[0].ID); inv.Status != stores.InvoicePaid {
+		t.Errorf("want the payment kept, got %s", inv.Status)
+	}
+
+	// The next run finds the indexer back.
+	conn.fail = nil
+	if err := s.Bill(ctx, now.Add(time.Hour)); err != nil {
+		t.Fatalf("Bill: %v", err)
+	}
+	got, _ := db.Renter(r.ID)
+	if got.Status != stores.RenterActive || got.ConnectKey == "" {
+		t.Fatalf("want the renter active with a connect key, got %+v", got)
+	}
+	wgs, _ := db.RenterWorkgroups(r.ID)
+	if len(wgs) != 1 || wgs[0].Name != "bobcorp" {
+		t.Fatalf("want one workgroup named after the handle, got %+v", wgs)
+	}
+	if members, err := s.Members(wgs[0]); err != nil || len(members) != 0 {
+		t.Errorf("want the workgroup empty, got %v, %v", members, err)
+	}
+	share, _ := db.GetShare("shared")
+	if connected, _, err := db.IsConnected(wgs[0], share); err != nil || !connected {
+		t.Errorf("want the workgroup connected, got %v, %v", connected, err)
+	}
+	if len(admin.connectKeys) != 1 {
+		t.Errorf("want one connect key, got %d", len(admin.connectKeys))
+	}
+
+	// A workgroup of their own stands; a later payment adds none.
+	if err := s.Bill(ctx, now.Add(2*time.Hour)); err != nil {
+		t.Fatalf("Bill again: %v", err)
+	}
+	if wgs, _ := db.RenterWorkgroups(r.ID); len(wgs) != 1 {
+		t.Errorf("want still one workgroup, got %d", len(wgs))
+	}
+}
+
+// TestMembers verifies adding, listing, renaming the password of and removing
+// members, and the checks on their names and passwords.
+func TestMembers(t *testing.T) {
+	s, db, _, _, r := newService(t)
+	ctx := context.Background()
+	wg, err := s.CreateWorkgroup(ctx, r, "", "", "")
+	if err != nil {
+		t.Fatalf("CreateWorkgroup without a member: %v", err)
+	}
+	if members, err := s.Members(wg); err != nil || len(members) != 0 {
+		t.Fatalf("want no members, got %v, %v", members, err)
+	}
+
+	var ve ValidationError
+	for name, m := range map[string][2]string{
+		"a space":          {"al ice", "pw123456"},
+		"a backslash":      {`al\ice`, "pw123456"},
+		"a short password": {"alice", "short"},
+	} {
+		if err := s.AddMember(r, wg, m[0], m[1]); !errors.As(err, &ve) {
+			t.Errorf("%s: want a validation error, got %v", name, err)
+		}
+	}
+	if err := s.AddMember(r, wg, " Alice ", "pw123456"); err != nil {
+		t.Fatalf("AddMember: %v", err)
+	}
+	if err := s.AddMember(r, wg, "alice", "pw123456"); !errors.Is(err, stores.ErrAccountExists) {
+		t.Errorf("the same name again: want ErrAccountExists, got %v", err)
+	}
+	if err := s.AddMember(r, wg, "bob.2", "pw123456"); err != nil {
+		t.Fatalf("AddMember(bob.2): %v", err)
+	}
+	if members, _ := s.Members(wg); len(members) != 2 || members[0] != "alice" || members[1] != "bob.2" {
+		t.Errorf("want alice and bob.2, got %v", members)
+	}
+
+	if err := s.SetMemberPassword(wg, "alice", "short"); !errors.As(err, &ve) {
+		t.Errorf("a short new password: want a validation error, got %v", err)
+	}
+	if err := s.SetMemberPassword(wg, "alice", "newpass123"); err != nil {
+		t.Fatalf("SetMemberPassword: %v", err)
+	}
+	if acc, err := db.FindAccount("alice", wg.UUID.String()); err != nil || !acc.CheckPassword("newpass123") {
+		t.Errorf("want the new password, got %v", err)
+	}
+	if err := s.SetMemberPassword(wg, "nobody", "newpass123"); !errors.Is(err, stores.ErrAccountNotFound) {
+		t.Errorf("an unknown member: want ErrAccountNotFound, got %v", err)
+	}
+
+	if err := s.RemoveMember(wg, "alice"); err != nil {
+		t.Fatalf("RemoveMember: %v", err)
+	}
+	if members, _ := s.Members(wg); len(members) != 1 || members[0] != "bob.2" {
+		t.Errorf("want bob.2 alone, got %v", members)
+	}
+	if _, err := s.WorkgroupOf(r.ID, wg.UUID.String()); err != nil {
+		t.Errorf("WorkgroupOf: %v", err)
+	}
+	if _, err := s.WorkgroupOf(r.ID+1, wg.UUID.String()); !errors.Is(err, stores.ErrNotFound) {
+		t.Errorf("another renter's workgroup: want ErrNotFound, got %v", err)
+	}
+	if _, err := s.WorkgroupOf(r.ID, "not-a-uuid"); !errors.Is(err, stores.ErrNotFound) {
+		t.Errorf("not a UUID: want ErrNotFound, got %v", err)
+	}
+}
+
 // TestPasswordReset verifies the reset by mailed token, once and in time.
 func TestPasswordReset(t *testing.T) {
 	s, _, _, _, r := newService(t)

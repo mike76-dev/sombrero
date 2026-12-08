@@ -83,6 +83,8 @@ func (s *Service) billRenter(ctx context.Context, r stores.Renter, now time.Time
 // them as they stand; one who has not paid for anything yet, or is closed, stays put.
 func (s *Service) reconcile(ctx context.Context, r stores.Renter, invoices []stores.Invoice, now time.Time) (stores.Renter, error) {
 	switch r.Status {
+	case stores.RenterAwaitingPayment:
+		return s.activate(ctx, r, invoices)
 	case stores.RenterActive, stores.RenterPastDue, stores.RenterRestricted, stores.RenterSuspended:
 	default:
 		return r, nil
@@ -115,7 +117,28 @@ func (s *Service) reconcile(ctx context.Context, r stores.Renter, invoices []sto
 	return s.setStatus(ctx, r, want)
 }
 
-// setStatus moves the renter to the status and tells their workgroups' feeds.
+// activate provisions a renter whose first invoice is paid and makes them active.
+// A provisioning that fails leaves them awaiting payment, with the payment kept,
+// and is tried again on the next run.
+func (s *Service) activate(ctx context.Context, r stores.Renter, invoices []stores.Invoice) (stores.Renter, error) {
+	paid := false
+	for _, inv := range invoices {
+		switch inv.Status {
+		case stores.InvoicePaid:
+			paid = true
+		case stores.InvoiceOpen, stores.InvoiceOverdue:
+			return r, nil
+		}
+	}
+	if !paid {
+		return r, nil
+	}
+	if err := s.Provision(ctx, r); err != nil {
+		return r, err
+	}
+	return s.setStatus(ctx, r, stores.RenterActive)
+}
+
 // SetRenterStatus moves the renter by the operator's hand, recorded like a move of the ladder's.
 func (s *Service) SetRenterStatus(ctx context.Context, r stores.Renter, status stores.RenterStatus) error {
 	_, err := s.setStatus(ctx, r, status)

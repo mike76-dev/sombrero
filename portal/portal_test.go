@@ -7,22 +7,26 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
+	"sort"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/mike76-dev/sombrero/service"
 	"github.com/mike76-dev/sombrero/stores"
 )
 
 // fakeService keeps renters in memory and hands out predictable tokens.
 type fakeService struct {
-	closed   bool
-	renters  map[string]stores.Renter // by e-mail
-	tokens   map[string]string        // token to e-mail
-	resent   []string
-	resets   []string
-	password map[string]string
+	closed     bool
+	renters    map[string]stores.Renter // by e-mail
+	tokens     map[string]string        // token to e-mail
+	resent     []string
+	resets     []string
+	password   map[string]string
+	workgroups []*fakeWorkgroup
 }
 
 func newFakeService() *fakeService {
@@ -135,6 +139,111 @@ func (f *fakeService) InvoiceByNumber(renter int, number string) (stores.Invoice
 
 func (f *fakeService) InvoicePDF(id int) ([]byte, error) {
 	return []byte("%PDF-1.4 fake"), nil
+}
+
+// fakeWorkgroup is a workgroup in memory with its members' passwords.
+type fakeWorkgroup struct {
+	wg      stores.Workgroup
+	members map[string]string
+}
+
+func (f *fakeService) Workgroups(renter int) ([]stores.Workgroup, error) {
+	var own []stores.Workgroup
+	for _, w := range f.workgroups {
+		if w.wg.Renter == renter {
+			own = append(own, w.wg)
+		}
+	}
+	return own, nil
+}
+
+func (f *fakeService) WorkgroupOf(renter int, id string) (stores.Workgroup, error) {
+	for _, w := range f.workgroups {
+		if w.wg.UUID.String() == id && w.wg.Renter == renter {
+			return w.wg, nil
+		}
+	}
+	return stores.Workgroup{}, stores.ErrNotFound
+}
+
+func (f *fakeService) CreateWorkgroup(_ context.Context, r stores.Renter, suffix, username, password string) (stores.Workgroup, error) {
+	if suffix != "" && !regexp.MustCompile(`^[a-z0-9]{1,20}$`).MatchString(suffix) {
+		return stores.Workgroup{}, service.ErrInvalidSuffix
+	}
+	if len(f.workgroups) >= 2 {
+		return stores.Workgroup{}, service.ErrWorkgroupLimit
+	}
+	name := r.Handle
+	if suffix != "" {
+		name += "-" + suffix
+	}
+	w := &fakeWorkgroup{wg: stores.Workgroup{ID: len(f.workgroups) + 1, UUID: uuid.New(), Name: name, Renter: r.ID}, members: map[string]string{}}
+	if username != "" {
+		if len(password) < 8 {
+			return stores.Workgroup{}, service.ValidationError("the password needs at least 8 characters")
+		}
+		w.members[username] = password
+	}
+	f.workgroups = append(f.workgroups, w)
+	return w.wg, nil
+}
+
+func (f *fakeService) RemoveWorkgroup(_ context.Context, wg stores.Workgroup) error {
+	for i, w := range f.workgroups {
+		if w.wg.ID == wg.ID {
+			f.workgroups = append(f.workgroups[:i], f.workgroups[i+1:]...)
+			return nil
+		}
+	}
+	return stores.ErrNotFound
+}
+
+func (f *fakeService) find(wg stores.Workgroup) *fakeWorkgroup {
+	for _, w := range f.workgroups {
+		if w.wg.ID == wg.ID {
+			return w
+		}
+	}
+	return nil
+}
+
+func (f *fakeService) Members(wg stores.Workgroup) ([]string, error) {
+	var names []string
+	for name := range f.find(wg).members {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names, nil
+}
+
+func (f *fakeService) AddMember(_ stores.Renter, wg stores.Workgroup, username, password string) error {
+	w := f.find(wg)
+	if _, ok := w.members[username]; ok {
+		return stores.ErrAccountExists
+	}
+	if len(w.members) >= 3 {
+		return service.ErrMemberLimit
+	}
+	w.members[username] = password
+	return nil
+}
+
+func (f *fakeService) RemoveMember(wg stores.Workgroup, username string) error {
+	w := f.find(wg)
+	if _, ok := w.members[username]; !ok {
+		return stores.ErrAccountNotFound
+	}
+	delete(w.members, username)
+	return nil
+}
+
+func (f *fakeService) SetMemberPassword(wg stores.Workgroup, username, password string) error {
+	w := f.find(wg)
+	if _, ok := w.members[username]; !ok {
+		return stores.ErrAccountNotFound
+	}
+	w.members[username] = password
+	return nil
 }
 
 func newHandler() (*Handler, *fakeService) {
@@ -304,6 +413,74 @@ func TestInvoices(t *testing.T) {
 	}
 	if w := call(h, http.MethodGet, "/invoices/2027-00002/pdf", nil, in); w.Code != http.StatusNotFound {
 		t.Errorf("another renter's PDF: want 404, got %d", w.Code)
+	}
+}
+
+// TestWorkgroups verifies that an active renter manages their workgroups and
+// members, within the limits, and that one awaiting payment manages nothing.
+func TestWorkgroups(t *testing.T) {
+	h, f := newHandler()
+	call(h, http.MethodPost, "/signup", signup, nil)
+	in := call(h, http.MethodPost, "/login", map[string]string{"email": "alice@example.com", "password": "secret123"}, nil)
+
+	if w := call(h, http.MethodGet, "/workgroups", nil, in); w.Code != http.StatusOK || strings.TrimSpace(w.Body.String()) != "[]" {
+		t.Errorf("GET /workgroups: want an empty list, got %d (%s)", w.Code, w.Body.String())
+	}
+	if w := call(h, http.MethodPost, "/workgroups", memberBody{}, in); w.Code != http.StatusConflict {
+		t.Errorf("a renter awaiting payment: want 409, got %d (%s)", w.Code, w.Body.String())
+	}
+
+	r := f.renters["alice@example.com"]
+	r.Status = stores.RenterActive
+	f.renters["alice@example.com"] = r
+	created := call(h, http.MethodPost, "/workgroups", memberBody{}, in)
+	var wg WorkgroupInfo
+	if err := json.NewDecoder(created.Body).Decode(&wg); err != nil || created.Code != http.StatusCreated || wg.Name != "acme" || len(wg.Members) != 0 {
+		t.Fatalf("POST /workgroups: want the empty workgroup acme, got %d %+v, %v", created.Code, wg, err)
+	}
+	if w := call(h, http.MethodPost, "/workgroups", memberBody{Suffix: "Sales Team"}, in); w.Code != http.StatusBadRequest {
+		t.Errorf("a bad suffix: want 400, got %d", w.Code)
+	}
+	if w := call(h, http.MethodPost, "/workgroups", memberBody{Suffix: "sales", Username: "bob", Password: "short"}, in); w.Code != http.StatusBadRequest {
+		t.Errorf("a short member password: want 400, got %d", w.Code)
+	}
+	if w := call(h, http.MethodPost, "/workgroups", memberBody{Suffix: "sales", Username: "bob", Password: "pw123456"}, in); w.Code != http.StatusCreated || !strings.Contains(w.Body.String(), `"members":["bob"]`) {
+		t.Errorf("a second workgroup with a member: want 201, got %d (%s)", w.Code, w.Body.String())
+	}
+	if w := call(h, http.MethodPost, "/workgroups", memberBody{Suffix: "more"}, in); w.Code != http.StatusConflict {
+		t.Errorf("past the limit: want 409, got %d", w.Code)
+	}
+
+	base := "/workgroups/" + wg.UUID
+	if w := call(h, http.MethodPost, base+"/members", memberBody{Username: "carol", Password: "pw123456"}, in); w.Code != http.StatusNoContent {
+		t.Fatalf("add a member: want 204, got %d (%s)", w.Code, w.Body.String())
+	}
+	if w := call(h, http.MethodPost, base+"/members", memberBody{Username: "carol", Password: "pw123456"}, in); w.Code != http.StatusConflict {
+		t.Errorf("the same member again: want 409, got %d", w.Code)
+	}
+	if w := call(h, http.MethodPut, base+"/members/carol/password", memberBody{Password: "newpass123"}, in); w.Code != http.StatusNoContent || f.workgroups[0].members["carol"] != "newpass123" {
+		t.Errorf("a new password: want 204 and the password set, got %d", w.Code)
+	}
+	if w := call(h, http.MethodPut, base+"/members/nobody/password", memberBody{Password: "newpass123"}, in); w.Code != http.StatusNotFound {
+		t.Errorf("an unknown member: want 404, got %d", w.Code)
+	}
+	if w := call(h, http.MethodGet, "/workgroups", nil, in); !strings.Contains(w.Body.String(), `"members":["carol"]`) {
+		t.Errorf("want carol listed, got %s", w.Body.String())
+	}
+	if w := call(h, http.MethodDelete, base+"/members/carol", nil, in); w.Code != http.StatusNoContent {
+		t.Errorf("remove a member: want 204, got %d", w.Code)
+	}
+
+	// Nobody else's workgroup is found, logged in or not.
+	other := "/workgroups/" + uuid.New().String()
+	if w := call(h, http.MethodDelete, other, nil, in); w.Code != http.StatusNotFound {
+		t.Errorf("another workgroup: want 404, got %d", w.Code)
+	}
+	if w := call(h, http.MethodDelete, base, nil, nil); w.Code != http.StatusUnauthorized {
+		t.Errorf("without a login: want 401, got %d", w.Code)
+	}
+	if w := call(h, http.MethodDelete, base, nil, in); w.Code != http.StatusNoContent || len(f.workgroups) != 1 {
+		t.Errorf("remove the workgroup: want 204, got %d, %d left", w.Code, len(f.workgroups))
 	}
 }
 

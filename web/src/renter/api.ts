@@ -17,6 +17,7 @@ export interface Settings {
   signup: boolean
   currency: string
   termsVersion?: string
+  share: string
   plans: Plan[]
 }
 
@@ -155,6 +156,37 @@ export function invoice(number: string): Promise<Invoice> {
 // invoicePDF is where the browser fetches the invoice's document.
 export function invoicePDF(number: string): string {
   return base + '/invoices/' + encodeURIComponent(number) + '/pdf'
+}
+
+export interface Workgroup {
+  uuid: string
+  name: string
+  members: string[]
+}
+
+export function workgroups(): Promise<Workgroup[]> {
+  return call<Workgroup[]>('/workgroups')
+}
+
+// createWorkgroup makes a workgroup named by the suffix, with a first member where one is given.
+export function createWorkgroup(suffix: string, username?: string, password?: string): Promise<Workgroup> {
+  return call<Workgroup>('/workgroups', { method: 'POST', body: { suffix, username: username ?? '', password: password ?? '' } })
+}
+
+export function removeWorkgroup(uuid: string): Promise<void> {
+  return call('/workgroups/' + encodeURIComponent(uuid), { method: 'DELETE' })
+}
+
+export function addMember(uuid: string, username: string, password: string): Promise<void> {
+  return call('/workgroups/' + encodeURIComponent(uuid) + '/members', { method: 'POST', body: { username, password } })
+}
+
+export function removeMember(uuid: string, username: string): Promise<void> {
+  return call('/workgroups/' + encodeURIComponent(uuid) + '/members/' + encodeURIComponent(username), { method: 'DELETE' })
+}
+
+export function setMemberPassword(uuid: string, username: string, password: string): Promise<void> {
+  return call('/workgroups/' + encodeURIComponent(uuid) + '/members/' + encodeURIComponent(username) + '/password', { method: 'PUT', body: { password } })
 }
 
 // describe is the message of an error, for a banner.

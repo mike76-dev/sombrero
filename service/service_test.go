@@ -213,7 +213,7 @@ func TestCreateWorkgroup(t *testing.T) {
 	s, db, admin, conn, r := newService(t)
 	ctx := context.Background()
 
-	wg, err := s.CreateWorkgroup(ctx, r, "", "alice", "pw12345")
+	wg, err := s.CreateWorkgroup(ctx, r, "", "alice", "pw123456")
 	if err != nil {
 		t.Fatalf("CreateWorkgroup: %v", err)
 	}
@@ -244,24 +244,24 @@ func TestCreateWorkgroup(t *testing.T) {
 		t.Errorf("want full rights for the first member, got %+v, %v", ar, err)
 	}
 
-	second, err := s.CreateWorkgroup(ctx, renter, "Sales", "bob", "pw12345")
+	second, err := s.CreateWorkgroup(ctx, renter, "Sales", "bob", "pw123456")
 	if err != nil || second.Name != "acme-sales" {
 		t.Fatalf("want a second workgroup acme-sales, got %+v, %v", second, err)
 	}
 	if len(admin.connectKeys) != 1 || len(admin.preAuth) != 2 {
 		t.Errorf("want the connect key reused and a second pre-authorized key, got %d keys, %d pre-authorizations", len(admin.connectKeys), len(admin.preAuth))
 	}
-	if _, err := s.CreateWorkgroup(ctx, renter, "more", "carol", "pw12345"); !errors.Is(err, ErrWorkgroupLimit) {
+	if _, err := s.CreateWorkgroup(ctx, renter, "more", "carol", "pw123456"); !errors.Is(err, ErrWorkgroupLimit) {
 		t.Errorf("a third workgroup on a plan of two: want ErrWorkgroupLimit, got %v", err)
 	}
-	if _, err := s.CreateWorkgroup(ctx, renter, "no spaces", "carol", "pw12345"); !errors.Is(err, ErrInvalidSuffix) {
+	if _, err := s.CreateWorkgroup(ctx, renter, "no spaces", "carol", "pw123456"); !errors.Is(err, ErrInvalidSuffix) {
 		t.Errorf("a bad suffix: want ErrInvalidSuffix, got %v", err)
 	}
 
-	if err := s.AddMember(renter, wg, "carol", "pw12345"); err != nil {
+	if err := s.AddMember(renter, wg, "carol", "pw123456"); err != nil {
 		t.Fatalf("AddMember: %v", err)
 	}
-	if err := s.AddMember(renter, second, "dave", "pw12345"); !errors.Is(err, ErrMemberLimit) {
+	if err := s.AddMember(renter, second, "dave", "pw123456"); !errors.Is(err, ErrMemberLimit) {
 		t.Errorf("a fourth member on a plan of three: want ErrMemberLimit, got %v", err)
 	}
 	if n, err := db.RenterMemberCount(r.ID); err != nil || n != 3 {
@@ -280,7 +280,7 @@ func TestCreateWorkgroupUndo(t *testing.T) {
 	ctx := context.Background()
 
 	conn.fail = errors.New("indexer unreachable")
-	if _, err := s.CreateWorkgroup(ctx, r, "", "alice", "pw12345"); err == nil {
+	if _, err := s.CreateWorkgroup(ctx, r, "", "alice", "pw123456"); err == nil {
 		t.Fatal("CreateWorkgroup with the indexer down: want an error")
 	}
 	if wgs, err := db.RenterWorkgroups(r.ID); err != nil || len(wgs) != 0 {
@@ -295,12 +295,12 @@ func TestCreateWorkgroupUndo(t *testing.T) {
 	}
 
 	conn.fail = nil
-	if _, err := s.CreateWorkgroup(ctx, renter, "", "alice", "pw12345"); err != nil {
+	if _, err := s.CreateWorkgroup(ctx, renter, "", "alice", "pw123456"); err != nil {
 		t.Errorf("CreateWorkgroup after the indexer is back: %v", err)
 	}
 
 	other := New(db, newFakeAdmin(), conn, nil, testConfig("missing"), s.appID)
-	if _, err := other.CreateWorkgroup(ctx, renter, "x", "alice", "pw12345"); !errors.Is(err, ErrShareUnavailable) {
+	if _, err := other.CreateWorkgroup(ctx, renter, "x", "alice", "pw123456"); !errors.Is(err, ErrShareUnavailable) {
 		t.Errorf("a missing share: want ErrShareUnavailable, got %v", err)
 	}
 }
@@ -311,7 +311,7 @@ func TestChangePlan(t *testing.T) {
 	s, db, admin, _, r := newService(t)
 	ctx := context.Background()
 
-	if _, err := s.CreateWorkgroup(ctx, r, "", "alice", "pw12345"); err != nil {
+	if _, err := s.CreateWorkgroup(ctx, r, "", "alice", "pw123456"); err != nil {
 		t.Fatalf("CreateWorkgroup: %v", err)
 	}
 	r, _ = db.Renter(r.ID)
@@ -327,7 +327,7 @@ func TestChangePlan(t *testing.T) {
 	}
 
 	for i := range 4 {
-		if _, err := s.CreateWorkgroup(ctx, r, fmt.Sprintf("w%d", i), "alice", "pw12345"); err != nil {
+		if _, err := s.CreateWorkgroup(ctx, r, fmt.Sprintf("w%d", i), "alice", "pw123456"); err != nil {
 			t.Fatalf("CreateWorkgroup %d: %v", i, err)
 		}
 	}
@@ -345,12 +345,12 @@ func TestRemoveWorkgroup(t *testing.T) {
 	s, db, admin, _, r := newService(t)
 	ctx := context.Background()
 
-	wg, err := s.CreateWorkgroup(ctx, r, "", "alice", "pw12345")
+	wg, err := s.CreateWorkgroup(ctx, r, "", "alice", "pw123456")
 	if err != nil {
 		t.Fatalf("CreateWorkgroup: %v", err)
 	}
 	r, _ = db.Renter(r.ID)
-	if _, err := s.CreateWorkgroup(ctx, r, "sales", "bob", "pw12345"); err != nil {
+	if _, err := s.CreateWorkgroup(ctx, r, "sales", "bob", "pw123456"); err != nil {
 		t.Fatalf("CreateWorkgroup(sales): %v", err)
 	}
 	if err := s.RemoveWorkgroup(ctx, wg); err != nil {
@@ -362,7 +362,7 @@ func TestRemoveWorkgroup(t *testing.T) {
 	if wgs, err := db.RenterWorkgroups(r.ID); err != nil || len(wgs) != 1 || wgs[0].Name != "acme-sales" {
 		t.Errorf("want only acme-sales left, got %+v, %v", wgs, err)
 	}
-	if _, err := s.CreateWorkgroup(ctx, r, "", "alice", "pw12345"); err != nil {
+	if _, err := s.CreateWorkgroup(ctx, r, "", "alice", "pw123456"); err != nil {
 		t.Errorf("want the slot free again, got %v", err)
 	}
 }
@@ -374,7 +374,7 @@ func TestCloseRenter(t *testing.T) {
 	ctx := context.Background()
 
 	for _, suffix := range []string{"", "sales"} {
-		if _, err := s.CreateWorkgroup(ctx, r, suffix, "alice", "pw12345"); err != nil {
+		if _, err := s.CreateWorkgroup(ctx, r, suffix, "alice", "pw123456"); err != nil {
 			t.Fatalf("CreateWorkgroup(%q): %v", suffix, err)
 		}
 		r, _ = db.Renter(r.ID)
