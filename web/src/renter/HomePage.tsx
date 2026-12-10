@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { Account, Invoice, InvoiceStatus, PortalError, RenterStatus, Settings, Usage, describe, invoice, invoicePDF, invoices, usage } from './api'
 import { countryName } from '../countries'
 import { formatBytes, formatDate, formatMoney } from '../format'
 import { href } from './route'
 import { PlanChange } from './PlanChange'
+import { SiacoinPayment } from './SiacoinPayment'
 import { Workgroups } from './Workgroups'
 
 // statusText says where the subscription stands, for the renter.
@@ -165,13 +166,11 @@ export function HomePage({ account, config, onLogout, onExpired, onChange }: { a
 
 // InvoicePage is where the payment link of an invoice leads: the invoice, its
 // document, and the ways to pay it.
-export function InvoicePage({ number, account, onLogout, onExpired }: { number: string; account: Account; config: Settings; onLogout: () => void; onExpired: () => void }) {
+export function InvoicePage({ number, account, config, onLogout, onExpired }: { number: string; account: Account; config: Settings; onLogout: () => void; onExpired: () => void }) {
   const [inv, setInv] = useState<Invoice | null>(null)
   const [error, setError] = useState<string | null>(null)
 
-  useEffect(() => {
-    setInv(null)
-    setError(null)
+  const load = useCallback(() => {
     invoice(number)
       .then(setInv)
       .catch((e) => {
@@ -180,6 +179,12 @@ export function InvoicePage({ number, account, onLogout, onExpired }: { number: 
         else setError(describe(e))
       })
   }, [number, onExpired])
+  useEffect(() => {
+    setInv(null)
+    setError(null)
+    load()
+  }, [load])
+  const open = inv !== null && (inv.status === 'open' || inv.status === 'overdue') && inv.total > 0
 
   return (
     <div className="renter-home">
@@ -242,7 +247,7 @@ export function InvoicePage({ number, account, onLogout, onExpired }: { number: 
               Open the PDF
             </a>
           </div>
-          {(inv.status === 'open' || inv.status === 'overdue') && inv.total > 0 && <p className="muted">The payment options for this invoice are not available yet.</p>}
+          {open && (config.siacoin ? <SiacoinPayment invoice={inv} onRefresh={load} /> : <p className="muted">The payment options for this invoice are not available yet.</p>)}
         </>
       )}
       <div className="renter-links">

@@ -1,6 +1,7 @@
 package stores
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -8,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"go.sia.tech/coreutils/wallet"
 	"gopkg.in/yaml.v3"
 )
 
@@ -452,6 +454,78 @@ type ServiceConfig struct {
 	IndexdAdmin IndexdAdminConfig `yaml:"indexdAdmin"`
 	Mail        MailConfig        `yaml:"mail"`
 	Billing     BillingConfig     `yaml:"billing"`
+	Wallet      WalletConfig      `yaml:"wallet"`
+}
+
+// WalletConfig is how Siacoin payments are received: the walletd to watch with,
+// the watch-only wallet there that the deposit addresses are registered with, and
+// the seed they derive from, which the service never spends from. With no
+// address, Siacoin is not offered.
+type WalletConfig struct {
+	Address  string `yaml:"address,omitempty"`
+	Password string `yaml:"password,omitempty"`
+	WalletID string `yaml:"walletID,omitempty"`
+	Seed     string `yaml:"seed,omitempty"`
+
+	// A payment unlocks the service at UnlockConfirmations and is final at
+	// FinalConfirmations. A quote holds for QuoteWindow at a rate no older than
+	// RateStaleAfter, and a payment within Tolerance percent of it settles the invoice.
+	UnlockConfirmations uint64  `yaml:"unlockConfirmations,omitempty"`
+	FinalConfirmations  uint64  `yaml:"finalConfirmations,omitempty"`
+	RateStaleAfter      Period  `yaml:"rateStaleAfter,omitempty"`
+	QuoteWindow         Period  `yaml:"quoteWindow,omitempty"`
+	Tolerance           float64 `yaml:"tolerance,omitempty"`
+}
+
+// The wallet's defaults where the config names none.
+const (
+	DefaultUnlockConfirmations uint64 = 1
+	DefaultFinalConfirmations  uint64 = 6
+	DefaultRateStaleAfter             = time.Hour
+	DefaultQuoteWindow                = 30 * time.Minute
+	DefaultTolerance                  = 1.0
+)
+
+// Enabled says whether Siacoin payments are offered.
+func (w WalletConfig) Enabled() bool { return w.Address != "" }
+
+// Confirmations is the pair of confirmation counts, with the defaults filled in.
+func (w WalletConfig) Confirmations() (unlock, final uint64) {
+	unlock, final = w.UnlockConfirmations, w.FinalConfirmations
+	if unlock == 0 {
+		unlock = DefaultUnlockConfirmations
+	}
+	if final == 0 {
+		final = DefaultFinalConfirmations
+	}
+	return
+}
+
+// ToleranceOrDefault is the tolerance in percent, with the default filled in.
+func (w WalletConfig) ToleranceOrDefault() float64 {
+	if w.Tolerance == 0 {
+		return DefaultTolerance
+	}
+	return w.Tolerance
+}
+
+// check refuses a wallet that cannot derive or register addresses.
+func (w WalletConfig) check() error {
+	if !w.Enabled() {
+		return nil
+	}
+	var seed [32]byte
+	switch {
+	case w.WalletID == "":
+		return errors.New("the wallet needs the walletID of the watch-only wallet at walletd")
+	case wallet.SeedFromPhrase(&seed, w.Seed) != nil:
+		return errors.New("the wallet needs the recovery phrase of the receiving wallet as seed")
+	case w.Tolerance < 0 || w.Tolerance >= 100:
+		return fmt.Errorf("the wallet's tolerance is a percentage, got %v", w.Tolerance)
+	case w.FinalConfirmations != 0 && w.UnlockConfirmations > w.FinalConfirmations:
+		return errors.New("the wallet's unlockConfirmations cannot exceed its finalConfirmations")
+	}
+	return nil
 }
 
 // MailConfig is the mailbox the service sends from. With no host, the mails go
@@ -649,6 +723,9 @@ func ReadConfig(dir string) (cfg Config, err error) {
 			err = fmt.Errorf("the mail port must be between 1 and 65535, got %d", cfg.Service.Mail.Port)
 		default:
 			err = cfg.Service.Billing.Tax.check()
+		}
+		if err == nil {
+			err = cfg.Service.Wallet.check()
 		}
 		if err != nil {
 			return

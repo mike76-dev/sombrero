@@ -475,6 +475,28 @@ func (db *Database) AssignDepositAddress(id int, derive func(index uint64) (stri
 	return
 }
 
+// DepositAddresses maps every deposit address assigned to the renter holding it.
+func (db *Database) DepositAddresses() (map[string]int, error) {
+	addresses := map[string]int{}
+	err := db.txn(func(ctx context.Context, tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, "SELECT deposit_address, id FROM renters WHERE deposit_address IS NOT NULL")
+		if err != nil {
+			return fmt.Errorf("failed to list the deposit addresses: %w", err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var address string
+			var id int
+			if err := rows.Scan(&address, &id); err != nil {
+				return fmt.Errorf("failed to scan the deposit addresses: %w", err)
+			}
+			addresses[address] = id
+		}
+		return rows.Err()
+	})
+	return addresses, err
+}
+
 // AddCredit adds the amount, which may be negative, to the renter's credit;
 // taking more than the renter holds is ErrInsufficientCredit.
 func (db *Database) AddCredit(id int, amount int64) error {

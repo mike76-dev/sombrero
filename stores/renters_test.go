@@ -344,6 +344,9 @@ func TestDepositAddresses(t *testing.T) {
 	if _, err := db.AssignDepositAddress(999, derive); !errors.Is(err, ErrNotFound) {
 		t.Errorf("an address for nobody: want ErrNotFound, got %v", err)
 	}
+	if addresses, err := db.DepositAddresses(); err != nil || len(addresses) != 2 || addresses["addr:a"] != alice.ID || addresses["addr:b"] != bob.ID {
+		t.Errorf("want both addresses mapped to their renters, got %v, %v", addresses, err)
+	}
 }
 
 // TestRenterCredit verifies that credit is added and taken, never below zero.

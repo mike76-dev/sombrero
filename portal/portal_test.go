@@ -16,6 +16,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/mike76-dev/sombrero/service"
 	"github.com/mike76-dev/sombrero/stores"
+	"go.sia.tech/core/types"
 )
 
 // fakeService keeps renters in memory and hands out predictable tokens.
@@ -162,6 +163,18 @@ func (f *fakeService) RequestPlanChange(_ context.Context, r stores.Renter, plan
 
 func (f *fakeService) Usage(_ context.Context, r stores.Renter) (service.Usage, error) {
 	return service.Usage{Used: 1e9, Quota: 50e9}, nil
+}
+
+func (f *fakeService) SiacoinOffered() bool { return true }
+
+func (f *fakeService) Received(inv stores.Invoice) (int64, error) { return 100, nil }
+
+// QuoteSiacoin quotes a fixed amount for an open invoice at one siacoin per cent.
+func (f *fakeService) QuoteSiacoin(_ context.Context, r stores.Renter, inv stores.Invoice, now time.Time) (service.SiacoinQuote, error) {
+	if inv.Status != stores.InvoiceOpen {
+		return service.SiacoinQuote{}, service.ValidationError("the invoice is not open")
+	}
+	return service.SiacoinQuote{Address: "addr:" + r.Handle, Hastings: types.Siacoins(uint32(inv.Total - 100)), Rate: 0.01, Open: inv.Total - 100, Received: 100, ValidUntil: now.Add(30 * time.Minute)}, nil
 }
 
 func (f *fakeService) InvoicePDF(id int) ([]byte, error) {
@@ -444,6 +457,12 @@ func TestInvoices(t *testing.T) {
 	}
 	if w := call(h, http.MethodGet, "/invoices/2027-00001", nil, in); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"taxRate":1900`) {
 		t.Errorf("GET /invoices/2027-00001: want the invoice, got %d (%s)", w.Code, w.Body.String())
+	}
+	if w := call(h, http.MethodPost, "/invoices/2027-00001/quote", nil, in); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"address":"addr:acme"`) || !strings.Contains(w.Body.String(), `"siacoins":"971 SC"`) || !strings.Contains(w.Body.String(), `"received":100`) {
+		t.Errorf("POST /invoices/2027-00001/quote: want the quote, got %d (%s)", w.Code, w.Body.String())
+	}
+	if w := call(h, http.MethodPost, "/invoices/2027-00002/quote", nil, in); w.Code != http.StatusNotFound {
+		t.Errorf("a quote for another's invoice: want 404, got %d", w.Code)
 	}
 	if w := call(h, http.MethodGet, "/invoices/2027-00002", nil, in); w.Code != http.StatusNotFound {
 		t.Errorf("another renter's invoice: want 404, got %d", w.Code)

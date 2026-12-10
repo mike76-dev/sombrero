@@ -19,6 +19,7 @@ export interface Settings {
   termsVersion?: string
   share: string
   plans: Plan[]
+  siacoin: boolean
 }
 
 export type RenterStatus = 'pending' | 'awaiting_payment' | 'active' | 'past_due' | 'restricted' | 'suspended' | 'closed'
@@ -172,6 +173,23 @@ export interface Invoice {
   issuedAt: string
   dueAt: string
   paidAt?: string
+  received: number
+}
+
+// A SiacoinQuote is the amount to pay for the rest of an invoice: hastings as a
+// decimal string, siacoins spelled out, at the rate of one siacoin in the currency.
+export interface SiacoinQuote {
+  address: string
+  hastings: string
+  siacoins: string
+  rate: number
+  open: number
+  received: number
+  validUntil: string
+}
+
+export function quoteSiacoin(number: string): Promise<SiacoinQuote> {
+  return call<SiacoinQuote>('/invoices/' + encodeURIComponent(number) + '/quote', { method: 'POST' })
 }
 
 export function invoices(): Promise<Invoice[]> {

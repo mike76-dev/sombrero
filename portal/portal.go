@@ -8,7 +8,9 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
+	"math/big"
 	"net/http"
 	"strings"
 	"sync"
@@ -17,6 +19,7 @@ import (
 	"github.com/julienschmidt/httprouter"
 	"github.com/mike76-dev/sombrero/service"
 	"github.com/mike76-dev/sombrero/stores"
+	"go.sia.tech/core/types"
 )
 
 const (
@@ -47,6 +50,9 @@ type Service interface {
 	InvoicePDF(id int) ([]byte, error)
 	RequestPlanChange(ctx context.Context, r stores.Renter, plan string, now time.Time) (stores.Renter, stores.Invoice, error)
 	Usage(ctx context.Context, r stores.Renter) (service.Usage, error)
+	SiacoinOffered() bool
+	Received(inv stores.Invoice) (int64, error)
+	QuoteSiacoin(ctx context.Context, r stores.Renter, inv stores.Invoice, now time.Time) (service.SiacoinQuote, error)
 
 	Workgroups(renter int) ([]stores.Workgroup, error)
 	WorkgroupOf(renter int, id string) (stores.Workgroup, error)
@@ -66,6 +72,7 @@ type Settings struct {
 	TermsVersion string        `json:"termsVersion,omitempty"`
 	Share        string        `json:"share"`
 	Plans        []stores.Plan `json:"plans"`
+	Siacoin      bool          `json:"siacoin"` // invoices can be paid in Siacoin
 }
 
 // WorkgroupInfo is a workgroup of the renter with the names of its members.
@@ -145,6 +152,7 @@ func New(svc Service, cfg stores.ServiceConfig) *Handler {
 	h.router.GET("/invoices", h.withSession(h.invoicesHandler))
 	h.router.GET("/invoices/:number", h.withSession(h.invoiceHandler))
 	h.router.GET("/invoices/:number/pdf", h.withSession(h.invoicePDFHandler))
+	h.router.POST("/invoices/:number/quote", h.withSession(h.quoteHandler))
 	h.router.GET("/workgroups", h.withSession(h.workgroupsHandler))
 	h.router.POST("/workgroups", h.withSession(h.managing(h.createWorkgroupHandler)))
 	h.router.DELETE("/workgroups/:uuid", h.withSession(h.managing(h.removeWorkgroupHandler)))
@@ -289,7 +297,7 @@ func (h *Handler) settingsHandler(w http.ResponseWriter, req *http.Request, _ ht
 	if plans == nil {
 		plans = []stores.Plan{}
 	}
-	writeJSON(w, Settings{Signup: h.cfg.Signup, Currency: h.cfg.Billing.Currency, TermsVersion: h.cfg.TermsVersion, Share: h.cfg.Share, Plans: plans})
+	writeJSON(w, Settings{Signup: h.cfg.Signup, Currency: h.cfg.Billing.Currency, TermsVersion: h.cfg.TermsVersion, Share: h.cfg.Share, Plans: plans, Siacoin: h.svc.SiacoinOffered()})
 }
 
 // TaxInfo is what the signup shows a visitor about the tax on the prices: the
@@ -456,13 +464,14 @@ type InvoiceInfo struct {
 	IssuedAt      time.Time            `json:"issuedAt"`
 	DueAt         time.Time            `json:"dueAt"`
 	PaidAt        time.Time            `json:"paidAt,omitzero"`
+	Received      int64                `json:"received"` // paid so far in Siacoin on an invoice still open
 }
 
-func invoiceInfo(inv stores.Invoice) InvoiceInfo {
+func invoiceInfo(inv stores.Invoice, received int64) InvoiceInfo {
 	return InvoiceInfo{
 		Number: inv.Number, PeriodStart: inv.PeriodStart, PeriodEnd: inv.PeriodEnd, PlanName: inv.PlanName,
 		Currency: inv.Currency, Net: inv.Net, TaxRate: inv.TaxRate, Tax: inv.Tax, CreditApplied: inv.CreditApplied, Total: inv.Total,
-		TaxNote: inv.TaxNote, Status: inv.Status, IssuedAt: inv.IssuedAt, DueAt: inv.DueAt, PaidAt: inv.PaidAt,
+		TaxNote: inv.TaxNote, Status: inv.Status, IssuedAt: inv.IssuedAt, DueAt: inv.DueAt, PaidAt: inv.PaidAt, Received: received,
 	}
 }
 
@@ -474,7 +483,12 @@ func (h *Handler) invoicesHandler(w http.ResponseWriter, req *http.Request, _ ht
 	}
 	infos := make([]InvoiceInfo, 0, len(invoices))
 	for _, inv := range invoices {
-		infos = append(infos, invoiceInfo(inv))
+		received, err := h.received(inv)
+		if err != nil {
+			h.writeServiceError(w, err)
+			return
+		}
+		infos = append(infos, invoiceInfo(inv, received))
 	}
 	writeJSON(w, infos)
 }
@@ -485,7 +499,56 @@ func (h *Handler) invoiceHandler(w http.ResponseWriter, req *http.Request, ps ht
 		h.writeServiceError(w, err)
 		return
 	}
-	writeJSON(w, invoiceInfo(inv))
+	received, err := h.received(inv)
+	if err != nil {
+		h.writeServiceError(w, err)
+		return
+	}
+	writeJSON(w, invoiceInfo(inv, received))
+}
+
+// received is what an invoice still open has been paid so far; a settled one shows nothing.
+func (h *Handler) received(inv stores.Invoice) (int64, error) {
+	if inv.Status != stores.InvoiceOpen && inv.Status != stores.InvoiceOverdue {
+		return 0, nil
+	}
+	return h.svc.Received(inv)
+}
+
+// QuoteInfo is a Siacoin quote with the amount spelled out for the page.
+type QuoteInfo struct {
+	service.SiacoinQuote
+	Siacoins string `json:"siacoins"`
+}
+
+// quoteHandler answers POST /invoices/:number/quote with the siacoins to pay for the rest of the invoice.
+func (h *Handler) quoteHandler(w http.ResponseWriter, req *http.Request, ps httprouter.Params, r stores.Renter) {
+	inv, err := h.svc.InvoiceByNumber(r.ID, ps.ByName("number"))
+	if err != nil {
+		h.writeServiceError(w, err)
+		return
+	}
+	q, err := h.svc.QuoteSiacoin(req.Context(), r, inv, h.now())
+	if err != nil {
+		h.writeServiceError(w, err)
+		return
+	}
+	writeJSON(w, QuoteInfo{SiacoinQuote: q, Siacoins: siacoins(q.Hastings)})
+}
+
+// siacoins spells hastings out in whole siacoins with up to six decimals, rounded
+// up, so that a payer who types the number does not fall short.
+func siacoins(h types.Currency) string {
+	micro := new(big.Int).Div(h.Big(), big.NewInt(1e18))
+	if new(big.Int).Mod(h.Big(), big.NewInt(1e18)).Sign() > 0 {
+		micro.Add(micro, big.NewInt(1))
+	}
+	whole, frac := new(big.Int).DivMod(micro, big.NewInt(1e6), new(big.Int))
+	s := whole.String()
+	if frac.Sign() > 0 {
+		s += "." + strings.TrimRight(fmt.Sprintf("%06d", frac.Int64()), "0")
+	}
+	return s + " SC"
 }
 
 func (h *Handler) invoicePDFHandler(w http.ResponseWriter, req *http.Request, ps httprouter.Params, r stores.Renter) {
@@ -608,7 +671,11 @@ func (h *Handler) writeServiceError(w http.ResponseWriter, err error) {
 		errors.Is(err, service.ErrPlanTooSmall), errors.Is(err, service.ErrPlanChangeFixed),
 		errors.Is(err, stores.ErrWorkgroupExists), errors.Is(err, stores.ErrAccountExists):
 		writeError(w, err.Error(), http.StatusConflict)
-	case errors.Is(err, service.ErrIndexd), errors.Is(err, service.ErrShareUnavailable):
+	case errors.Is(err, service.ErrSiacoinOff):
+		writeError(w, err.Error(), http.StatusConflict)
+	case errors.Is(err, service.ErrRateStale):
+		writeError(w, err.Error(), http.StatusServiceUnavailable)
+	case errors.Is(err, service.ErrIndexd), errors.Is(err, service.ErrShareUnavailable), errors.Is(err, service.ErrWalletd):
 		log.Printf("renter area: %v", err)
 		writeError(w, "the storage service did not answer; please try again later", http.StatusBadGateway)
 	default:

@@ -314,6 +314,15 @@ func (db *Database) MarkInvoicePaid(id int, via PaymentMethod, reference string,
 	})
 }
 
+// ReopenInvoice takes the payment off a paid invoice, which a reorganised
+// chain can call for, and makes it open again; the next run finds it overdue if it is.
+func (db *Database) ReopenInvoice(id int) error {
+	return db.txn(func(ctx context.Context, tx pgx.Tx) error {
+		return setInvoiceStatus(ctx, tx, id, []InvoiceStatus{InvoicePaid}, InvoiceOpen,
+			"paid_via = '', paid_reference = '', paid_at = NULL")
+	})
+}
+
 // MarkInvoicesOverdue moves the open invoices due before now to overdue, and
 // returns them.
 func (db *Database) MarkInvoicesOverdue(now time.Time) (invoices []Invoice, err error) {
@@ -531,6 +540,36 @@ func (db *Database) Output(id types.Hash256) (e LedgerEntry, err error) {
 func (db *Database) Ledger(renter int) (entries []LedgerEntry, err error) {
 	err = db.txn(func(ctx context.Context, tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, "SELECT "+ledgerColumns+" WHERE renter = $1 ORDER BY seen_at, output_id", renter)
+		if err != nil {
+			return fmt.Errorf("failed to list the ledger: %w", err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			e, err := scanLedgerEntry(rows)
+			if err != nil {
+				return fmt.Errorf("failed to scan the ledger: %w", err)
+			}
+			entries = append(entries, e)
+		}
+		return rows.Err()
+	})
+	return
+}
+
+// InvoiceOutputs lists the outputs matched to the invoice, oldest first.
+func (db *Database) InvoiceOutputs(invoice int) ([]LedgerEntry, error) {
+	return db.listOutputs("invoice = $1", invoice)
+}
+
+// PendingOutputs lists the outputs not confirmed yet, of every renter.
+func (db *Database) PendingOutputs() ([]LedgerEntry, error) {
+	return db.listOutputs("state = $1", LedgerPending)
+}
+
+// listOutputs reads the ledger entries the WHERE clause selects, oldest first.
+func (db *Database) listOutputs(where string, args ...any) (entries []LedgerEntry, err error) {
+	err = db.txn(func(ctx context.Context, tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, "SELECT "+ledgerColumns+" WHERE "+where+" ORDER BY seen_at, output_id", args...)
 		if err != nil {
 			return fmt.Errorf("failed to list the ledger: %w", err)
 		}

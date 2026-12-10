@@ -21,7 +21,8 @@ type fakeAdmin struct {
 	preAuth     []accounts.PreAuthorizedKeyRequest
 	deleted     []proto.Account
 	fail        error
-	keysInUse   bool // the indexer has not pruned the deleted accounts yet
+	keysInUse   bool  // the indexer has not pruned the deleted accounts yet
+	rateErr     error // the explorer's exchange rate is unavailable
 }
 
 func newFakeAdmin() *fakeAdmin {
@@ -104,7 +105,13 @@ func (f *fakeAdmin) DeleteAccount(_ context.Context, account proto.Account) erro
 	return nil
 }
 
-func (f *fakeAdmin) ExchangeRate(context.Context, string) (float64, error) { return 0.004, nil }
+// ExchangeRate is a siacoin's price in any currency, or the failure set on the fake.
+func (f *fakeAdmin) ExchangeRate(context.Context, string) (float64, error) {
+	if f.rateErr != nil {
+		return 0, f.rateErr
+	}
+	return 0.004, nil
+}
 
 // fakeConnector derives an app key per pre-authorized key and remembers where it went.
 type fakeConnector struct {

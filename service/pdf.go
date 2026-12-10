@@ -131,12 +131,18 @@ func money(amount int64, code string) string {
 	return decimal(amount, code) + " " + code
 }
 
+// scale is the number of decimals of the currency, two where the code is unknown.
+func scale(code string) int {
+	if unit, err := currency.ParseISO(code); err == nil {
+		scale, _ := currency.Standard.Rounding(unit)
+		return scale
+	}
+	return 2
+}
+
 // decimal is money without the code: the plain number, as a ledger holds it.
 func decimal(amount int64, code string) string {
-	scale := 2
-	if unit, err := currency.ParseISO(code); err == nil {
-		scale, _ = currency.Standard.Rounding(unit)
-	}
+	scale := scale(code)
 	sign := ""
 	if amount < 0 {
 		sign, amount = "-", -amount

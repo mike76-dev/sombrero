@@ -7,6 +7,7 @@ import (
 	"log"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -59,12 +60,24 @@ type Service struct {
 	cfg     stores.ServiceConfig
 	appID   types.Hash256
 	mailer  Mailer
+
+	// The receiving wallet, where Siacoin is offered, and the last exchange rate known.
+	wallet  Wallet
+	seed    [32]byte
+	rateMu  sync.Mutex
+	rate    float64
+	ratedAt time.Time
 }
 
 // New returns a service on the store and the indexd admin API, connecting the
 // renters' workgroups to the configured share as the app with the ID. offers may be nil.
 func New(store *stores.Database, indexd Admin, connector Connector, offers Offers, cfg stores.ServiceConfig, appID types.Hash256) *Service {
-	return &Service{store: store, indexd: indexd, connect: connector, offers: offers, cfg: cfg, appID: appID, mailer: NewMailer(cfg.Mail)}
+	s := &Service{store: store, indexd: indexd, connect: connector, offers: offers, cfg: cfg, appID: appID, mailer: NewMailer(cfg.Mail)}
+	if cfg.Wallet.Enabled() {
+		// The config refused a phrase that does not parse.
+		s.SetWallet(NewWalletd(cfg.Wallet), cfg.Wallet.Seed)
+	}
+	return s
 }
 
 // SetMailer replaces how the mails go out.

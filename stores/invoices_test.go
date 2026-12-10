@@ -109,6 +109,18 @@ func TestInvoices(t *testing.T) {
 	if err := db.MarkInvoicePaid(inv.ID, PaidManual, "", paidAt); !errors.Is(err, ErrInvoiceState) {
 		t.Errorf("paying twice: want ErrInvoiceState, got %v", err)
 	}
+	if err := db.ReopenInvoice(inv.ID); err != nil {
+		t.Fatalf("ReopenInvoice: %v", err)
+	}
+	if reopened, _ := db.Invoice(inv.ID); reopened.Status != InvoiceOpen || reopened.PaidVia != "" || reopened.PaidReference != "" || !reopened.PaidAt.IsZero() {
+		t.Errorf("want the invoice open again without a payment, got %+v", reopened)
+	}
+	if err := db.ReopenInvoice(inv.ID); !errors.Is(err, ErrInvoiceState) {
+		t.Errorf("reopening an open invoice: want ErrInvoiceState, got %v", err)
+	}
+	if err := db.MarkInvoicePaid(inv.ID, PaidStripe, "pi_123", paidAt); err != nil {
+		t.Fatalf("MarkInvoicePaid again: %v", err)
+	}
 	if err := db.MarkInvoicePaid(999, PaidManual, "", paidAt); !errors.Is(err, ErrNotFound) {
 		t.Errorf("paying nothing: want ErrNotFound, got %v", err)
 	}
@@ -249,6 +261,12 @@ func TestLedger(t *testing.T) {
 	e := LedgerEntry{OutputID: types.Hash256{1}, TxnID: types.Hash256{2}, Renter: alice.ID, Value: types.Siacoins(1000), Currency: "eur", Rate: 0.003, FiatValue: 300}
 	if err := db.SaveOutput(e); err != nil {
 		t.Fatalf("SaveOutput: %v", err)
+	}
+	if pending, err := db.PendingOutputs(); err != nil || len(pending) != 1 || pending[0].OutputID != e.OutputID {
+		t.Errorf("want the output listed as pending, got %+v, %v", pending, err)
+	}
+	if attached, err := db.InvoiceOutputs(inv.ID); err != nil || len(attached) != 0 {
+		t.Errorf("want nothing matched to the invoice yet, got %+v, %v", attached, err)
 	}
 	got, err := db.Output(e.OutputID)
 	if err != nil || got.State != LedgerPending || got.Height != 0 || got.BlockID != (types.BlockID{}) || !got.Value.Equals(e.Value) || got.Currency != "EUR" || got.Rate != 0.003 || got.FiatValue != 300 || got.SeenAt.IsZero() || got.Invoice != 0 {

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"go.sia.tech/coreutils/wallet"
 	"gopkg.in/yaml.v3"
 )
 
@@ -497,7 +498,8 @@ func TestReadConfigServiceSection(t *testing.T) {
 	const indexd = "  indexdAdmin:\n    address: http://127.0.0.1:9970\n    password: secret\n"
 	const tax = "    tax:\n      home: DE\n      rates:\n        DE: 19\n      otherRate: 0\n      otherNote: Outside the area.\n      businessArea: [AT, FR]\n      businessNote: Reverse charge.\n"
 	const service = "service:\n  enabled: true\n  share: shared\n" + indexd + "  billing:\n    currency: EUR\n    grace: 72h\n" + tax
-	write("api:\n  password: hunter2\n" + service)
+	seed := wallet.NewSeedPhrase()
+	write("api:\n  password: hunter2\n" + service + "  wallet:\n    address: http://127.0.0.1:9984\n    walletID: \"1\"\n    seed: " + seed + "\n")
 	cfg, err = ReadConfig(dir)
 	if err != nil {
 		t.Fatalf("ReadConfig: %v", err)
@@ -505,6 +507,12 @@ func TestReadConfigServiceSection(t *testing.T) {
 	b := cfg.Service.Billing
 	if !cfg.Service.Enabled || cfg.Service.Share != "shared" || b.Currency != "EUR" || cfg.Service.IndexdAdmin.Address != "http://127.0.0.1:9970" || cfg.Service.IndexdAdmin.Password != "secret" {
 		t.Errorf("want the section read, got %+v", cfg.Service)
+	}
+	if w := cfg.Service.Wallet; !w.Enabled() || w.WalletID != "1" || w.Seed != seed || w.ToleranceOrDefault() != DefaultTolerance {
+		t.Errorf("want the wallet read with its defaults, got %+v", w)
+	}
+	if unlock, final := cfg.Service.Wallet.Confirmations(); unlock != DefaultUnlockConfirmations || final != DefaultFinalConfirmations {
+		t.Errorf("want the default confirmations, got %d and %d", unlock, final)
 	}
 	if b.Grace.Or(DefaultGrace) != 72*time.Hour || b.LeadTime.Or(DefaultLeadTime) != DefaultLeadTime || b.Tax.Rates["DE"] != 19 || len(b.Tax.BusinessArea) != 2 || b.Tax.OtherRate == nil || *b.Tax.OtherRate != 0 || b.Tax.OtherNote == "" {
 		t.Errorf("want the periods and the tax rule read with defaults for the rest, got %+v", b)
@@ -530,6 +538,9 @@ func TestReadConfigServiceSection(t *testing.T) {
 		"no indexd":                   "api:\n  password: hunter2\nservice:\n  enabled: true\n  share: shared\n  billing:\n    currency: EUR\n" + tax,
 		"no home rate":                "api:\n  password: hunter2\nservice:\n  enabled: true\n  share: shared\n" + indexd + "  billing:\n    currency: EUR\n    tax:\n      home: DE\n      rates:\n        AT: 20\n",
 		"a bad other rate":            "api:\n  password: hunter2\nservice:\n  enabled: true\n  share: shared\n" + indexd + "  billing:\n    currency: EUR\n    tax:\n      home: DE\n      rates:\n        DE: 19\n      otherRate: 100\n",
+		"a wallet without an ID":      "api:\n  password: hunter2\nservice:\n  enabled: true\n  share: shared\n" + indexd + "  billing:\n    currency: EUR\n" + tax + "  wallet:\n    address: http://127.0.0.1:9984\n    seed: " + seed + "\n",
+		"a wallet with a bad seed":    "api:\n  password: hunter2\nservice:\n  enabled: true\n  share: shared\n" + indexd + "  billing:\n    currency: EUR\n" + tax + "  wallet:\n    address: http://127.0.0.1:9984\n    walletID: \"1\"\n    seed: not a phrase\n",
+		"a bad wallet tolerance":      "api:\n  password: hunter2\nservice:\n  enabled: true\n  share: shared\n" + indexd + "  billing:\n    currency: EUR\n" + tax + "  wallet:\n    address: http://127.0.0.1:9984\n    walletID: \"1\"\n    seed: " + seed + "\n    tolerance: 100\n",
 		"no tax rule":                 "api:\n  password: hunter2\nservice:\n  enabled: true\n  share: shared\n" + indexd + "  billing:\n    currency: EUR\n",
 		"a bad period":                "api:\n  password: hunter2\nservice:\n  enabled: true\n  share: shared\n" + indexd + "  billing:\n    currency: EUR\n    grace: soon\n" + tax,
 		"signup without a public URL": "api:\n  password: hunter2\nservice:\n  enabled: true\n  signup: true\n  share: shared\n" + indexd + "  billing:\n    currency: EUR\n" + tax,

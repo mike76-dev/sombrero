@@ -285,6 +285,10 @@ func main() {
 		renterArea = portal.New(svc, cfg.Service)
 		go svc.Run(ctx)
 		log.Printf("Service: renters are connected to the share %q and billed in %s", cfg.Service.Share, cfg.Service.Billing.Currency)
+		if cfg.Service.Wallet.Enabled() {
+			go svc.Watch(ctx)
+			log.Printf("Service: Siacoin payments are received through walletd at %s", cfg.Service.Wallet.Address)
+		}
 		switch {
 		case cfg.Service.Mail.Host == "":
 			log.Println("Service: no mail server is configured, so the mails go to the log")
