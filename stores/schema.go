@@ -289,6 +289,10 @@ $$ LANGUAGE SQL STABLE
 	{name: "keep the plan a renter moves down to", sql: `
 		ALTER TABLE renters ADD COLUMN next_plan TEXT NOT NULL DEFAULT ''
 	`},
+	{name: "keep the stored card and the charges tried", sql: `
+		ALTER TABLE renters ADD COLUMN stripe_payment_method TEXT NOT NULL DEFAULT '';
+		ALTER TABLE invoices ADD COLUMN charge_attempted_at TIMESTAMPTZ
+	`},
 }
 
 // schemaVersion is the version of the schema that init.sql creates.

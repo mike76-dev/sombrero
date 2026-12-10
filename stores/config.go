@@ -455,7 +455,19 @@ type ServiceConfig struct {
 	Mail        MailConfig        `yaml:"mail"`
 	Billing     BillingConfig     `yaml:"billing"`
 	Wallet      WalletConfig      `yaml:"wallet"`
+	Stripe      StripeConfig      `yaml:"stripe"`
 }
+
+// StripeConfig is the account card payments go through: the restricted key the
+// service calls with, and the secret the webhooks are signed with. With no key,
+// cards are not offered.
+type StripeConfig struct {
+	SecretKey     string `yaml:"secretKey,omitempty"`
+	WebhookSecret string `yaml:"webhookSecret,omitempty"`
+}
+
+// Enabled says whether card payments are offered.
+func (s StripeConfig) Enabled() bool { return s.SecretKey != "" }
 
 // WalletConfig is how Siacoin payments are received: the walletd to watch with,
 // the watch-only wallet there that the deposit addresses are registered with, and
@@ -726,6 +738,14 @@ func ReadConfig(dir string) (cfg Config, err error) {
 		}
 		if err == nil {
 			err = cfg.Service.Wallet.check()
+		}
+		if err == nil && cfg.Service.Stripe.Enabled() {
+			switch {
+			case cfg.Service.Stripe.WebhookSecret == "":
+				err = errors.New("the stripe settings need the webhookSecret the events are signed with")
+			case cfg.Service.PublicURL == "":
+				err = errors.New("card payments need the service's publicURL for the return from the checkout")
+			}
 		}
 		if err != nil {
 			return

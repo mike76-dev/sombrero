@@ -67,6 +67,8 @@ type Service struct {
 	rateMu  sync.Mutex
 	rate    float64
 	ratedAt time.Time
+
+	stripe Stripe // where cards are offered
 }
 
 // New returns a service on the store and the indexd admin API, connecting the
@@ -76,6 +78,9 @@ func New(store *stores.Database, indexd Admin, connector Connector, offers Offer
 	if cfg.Wallet.Enabled() {
 		// The config refused a phrase that does not parse.
 		s.SetWallet(NewWalletd(cfg.Wallet), cfg.Wallet.Seed)
+	}
+	if cfg.Stripe.Enabled() {
+		s.stripe = NewStripeAPI(cfg.Stripe.SecretKey)
 	}
 	return s
 }

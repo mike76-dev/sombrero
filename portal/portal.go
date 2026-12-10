@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"math/big"
 	"net/http"
@@ -53,6 +54,10 @@ type Service interface {
 	SiacoinOffered() bool
 	Received(inv stores.Invoice) (int64, error)
 	QuoteSiacoin(ctx context.Context, r stores.Renter, inv stores.Invoice, now time.Time) (service.SiacoinQuote, error)
+	CardOffered() bool
+	StripeCheckout(ctx context.Context, r stores.Renter, inv stores.Invoice) (string, error)
+	RemoveCard(ctx context.Context, r stores.Renter) error
+	HandleStripeEvent(ctx context.Context, ev service.StripeEvent, now time.Time) error
 
 	Workgroups(renter int) ([]stores.Workgroup, error)
 	WorkgroupOf(renter int, id string) (stores.Workgroup, error)
@@ -73,6 +78,7 @@ type Settings struct {
 	Share        string        `json:"share"`
 	Plans        []stores.Plan `json:"plans"`
 	Siacoin      bool          `json:"siacoin"` // invoices can be paid in Siacoin
+	Card         bool          `json:"card"`    // invoices can be paid by card
 }
 
 // WorkgroupInfo is a workgroup of the renter with the names of its members.
@@ -98,6 +104,7 @@ type Account struct {
 	StatusSince    time.Time           `json:"statusSince"`
 	Plan           string              `json:"plan"`
 	NextPlan       string              `json:"nextPlan,omitempty"`
+	CardStored     bool                `json:"cardStored"` // a card is charged for the invoices to come
 	Credit         int64               `json:"credit"`
 	BillingName    string              `json:"billingName"`
 	BillingAddress string              `json:"billingAddress"`
@@ -110,7 +117,7 @@ type Account struct {
 func accountOf(r stores.Renter) Account {
 	return Account{
 		Email: r.Email, EmailVerified: !r.EmailVerifiedAt.IsZero(), Handle: r.Handle,
-		Status: r.Status, StatusSince: r.StatusSince, Plan: r.Plan, NextPlan: r.NextPlan, Credit: r.Credit,
+		Status: r.Status, StatusSince: r.StatusSince, Plan: r.Plan, NextPlan: r.NextPlan, CardStored: r.StripeMethod != "", Credit: r.Credit,
 		BillingName: r.BillingName, BillingAddress: r.BillingAddress, Country: r.Country, TaxID: r.TaxID,
 		TermsVersion: r.TermsVersion, CreatedAt: r.CreatedAt,
 	}
@@ -153,6 +160,9 @@ func New(svc Service, cfg stores.ServiceConfig) *Handler {
 	h.router.GET("/invoices/:number", h.withSession(h.invoiceHandler))
 	h.router.GET("/invoices/:number/pdf", h.withSession(h.invoicePDFHandler))
 	h.router.POST("/invoices/:number/quote", h.withSession(h.quoteHandler))
+	h.router.POST("/invoices/:number/checkout", h.withSession(h.checkoutHandler))
+	h.router.DELETE("/card", h.withSession(h.cardHandlerDELETE))
+	h.router.POST("/stripe/webhook", h.webhookHandler)
 	h.router.GET("/workgroups", h.withSession(h.workgroupsHandler))
 	h.router.POST("/workgroups", h.withSession(h.managing(h.createWorkgroupHandler)))
 	h.router.DELETE("/workgroups/:uuid", h.withSession(h.managing(h.removeWorkgroupHandler)))
@@ -297,7 +307,7 @@ func (h *Handler) settingsHandler(w http.ResponseWriter, req *http.Request, _ ht
 	if plans == nil {
 		plans = []stores.Plan{}
 	}
-	writeJSON(w, Settings{Signup: h.cfg.Signup, Currency: h.cfg.Billing.Currency, TermsVersion: h.cfg.TermsVersion, Share: h.cfg.Share, Plans: plans, Siacoin: h.svc.SiacoinOffered()})
+	writeJSON(w, Settings{Signup: h.cfg.Signup, Currency: h.cfg.Billing.Currency, TermsVersion: h.cfg.TermsVersion, Share: h.cfg.Share, Plans: plans, Siacoin: h.svc.SiacoinOffered(), Card: h.svc.CardOffered()})
 }
 
 // TaxInfo is what the signup shows a visitor about the tax on the prices: the
@@ -536,6 +546,64 @@ func (h *Handler) quoteHandler(w http.ResponseWriter, req *http.Request, ps http
 	writeJSON(w, QuoteInfo{SiacoinQuote: q, Siacoins: siacoins(q.Hastings)})
 }
 
+// checkoutHandler answers POST /invoices/:number/checkout with where the renter pays by card.
+func (h *Handler) checkoutHandler(w http.ResponseWriter, req *http.Request, ps httprouter.Params, r stores.Renter) {
+	inv, err := h.svc.InvoiceByNumber(r.ID, ps.ByName("number"))
+	if err != nil {
+		h.writeServiceError(w, err)
+		return
+	}
+	link, err := h.svc.StripeCheckout(req.Context(), r, inv)
+	if err != nil {
+		h.writeServiceError(w, err)
+		return
+	}
+	writeJSON(w, struct {
+		URL string `json:"url"`
+	}{link})
+}
+
+func (h *Handler) cardHandlerDELETE(w http.ResponseWriter, req *http.Request, _ httprouter.Params, r stores.Renter) {
+	if err := h.svc.RemoveCard(req.Context(), r); err != nil {
+		h.writeServiceError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// maxEvent bounds a webhook event, which carries one Stripe object.
+const maxEvent = 256 << 10
+
+// webhookHandler takes the events Stripe posts, after checking their signature.
+func (h *Handler) webhookHandler(w http.ResponseWriter, req *http.Request, _ httprouter.Params) {
+	if !h.svc.CardOffered() {
+		writeError(w, "card payments are not offered", http.StatusNotFound)
+		return
+	}
+	payload, err := io.ReadAll(http.MaxBytesReader(w, req.Body, maxEvent))
+	if err != nil {
+		writeError(w, "the event is too large", http.StatusRequestEntityTooLarge)
+		return
+	}
+	if err := service.VerifyStripeSignature(req.Header.Get("Stripe-Signature"), payload, h.cfg.Stripe.WebhookSecret, h.now()); err != nil {
+		log.Printf("renter area: a webhook event was refused: %v", err)
+		writeError(w, "bad signature", http.StatusBadRequest)
+		return
+	}
+	var ev service.StripeEvent
+	if err := json.Unmarshal(payload, &ev); err != nil {
+		writeError(w, "malformed event", http.StatusBadRequest)
+		return
+	}
+	if err := h.svc.HandleStripeEvent(req.Context(), ev, h.now()); err != nil {
+		// Stripe retries an event not answered with success, which is what a passing failure needs.
+		log.Printf("renter area: the event %s (%s) failed: %v", ev.ID, ev.Type, err)
+		writeError(w, "the event could not be handled", http.StatusInternalServerError)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // siacoins spells hastings out in whole siacoins with up to six decimals, rounded
 // up, so that a payer who types the number does not fall short.
 func siacoins(h types.Currency) string {
@@ -671,8 +739,11 @@ func (h *Handler) writeServiceError(w http.ResponseWriter, err error) {
 		errors.Is(err, service.ErrPlanTooSmall), errors.Is(err, service.ErrPlanChangeFixed),
 		errors.Is(err, stores.ErrWorkgroupExists), errors.Is(err, stores.ErrAccountExists):
 		writeError(w, err.Error(), http.StatusConflict)
-	case errors.Is(err, service.ErrSiacoinOff):
+	case errors.Is(err, service.ErrSiacoinOff), errors.Is(err, service.ErrCardOff):
 		writeError(w, err.Error(), http.StatusConflict)
+	case errors.Is(err, service.ErrStripe):
+		log.Printf("renter area: %v", err)
+		writeError(w, "the card service did not answer; please try again later", http.StatusBadGateway)
 	case errors.Is(err, service.ErrRateStale):
 		writeError(w, err.Error(), http.StatusServiceUnavailable)
 	case errors.Is(err, service.ErrIndexd), errors.Is(err, service.ErrShareUnavailable), errors.Is(err, service.ErrWalletd):

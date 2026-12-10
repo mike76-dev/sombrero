@@ -116,12 +116,12 @@ func TestRenters(t *testing.T) {
 		t.Errorf("an unknown renter: want ErrNotFound, got %v", err)
 	}
 
-	r.Plan, r.NextPlan, r.ConnectKey, r.BillingAddress, r.TaxID, r.StripeCustomer, r.Notes = "team", "small", "ck_123", "1 Main Street\nSpringfield", "DE123456789", "cus_1", "first customer"
+	r.Plan, r.NextPlan, r.ConnectKey, r.BillingAddress, r.TaxID, r.StripeCustomer, r.StripeMethod, r.Notes = "team", "small", "ck_123", "1 Main Street\nSpringfield", "DE123456789", "cus_1", "pm_1", "first customer"
 	if err := db.UpdateRenter(r); err != nil {
 		t.Fatalf("UpdateRenter: %v", err)
 	}
 	got, err := db.Renter(r.ID)
-	if err != nil || got.Plan != "team" || got.NextPlan != "small" || got.ConnectKey != "ck_123" || got.BillingAddress != r.BillingAddress || got.TaxID != r.TaxID || got.StripeCustomer != "cus_1" || got.Notes != r.Notes {
+	if err != nil || got.Plan != "team" || got.NextPlan != "small" || got.ConnectKey != "ck_123" || got.BillingAddress != r.BillingAddress || got.TaxID != r.TaxID || got.StripeCustomer != "cus_1" || got.StripeMethod != "pm_1" || got.Notes != r.Notes {
 		t.Errorf("want the edits stored, got %+v, %v", got, err)
 	}
 	if err := db.UpdateRenter(Renter{ID: 999, Email: "x@example.com", Plan: "team"}); !errors.Is(err, ErrNotFound) {

@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Account, Invoice, InvoiceStatus, PortalError, RenterStatus, Settings, Usage, describe, invoice, invoicePDF, invoices, usage } from './api'
+import { Account, Invoice, InvoiceStatus, PortalError, RenterStatus, Settings, Usage, describe, invoice, invoicePDF, invoices, removeCard, usage } from './api'
 import { countryName } from '../countries'
 import { formatBytes, formatDate, formatMoney } from '../format'
 import { href } from './route'
+import { CardPayment } from './CardPayment'
 import { PlanChange } from './PlanChange'
 import { SiacoinPayment } from './SiacoinPayment'
 import { Workgroups } from './Workgroups'
@@ -54,6 +55,20 @@ export function HomePage({ account, config, onLogout, onExpired, onChange }: { a
   const [list, setList] = useState<Invoice[] | null>(null)
   const [used, setUsed] = useState<Usage | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [cardBusy, setCardBusy] = useState(false)
+
+  const dropCard = async () => {
+    if (!window.confirm('Remove the stored card? The invoices to come are then paid by hand.')) return
+    setCardBusy(true)
+    try {
+      await removeCard()
+      onChange({ ...account, cardStored: false })
+    } catch (e) {
+      setError(describe(e))
+    } finally {
+      setCardBusy(false)
+    }
+  }
 
   // The list and the usage follow the account: a refreshed account may have paid or received an invoice.
   useEffect(() => {
@@ -93,6 +108,23 @@ export function HomePage({ account, config, onLogout, onExpired, onChange }: { a
             <th>Credit</th>
             <td>{formatMoney(account.credit, config.currency)}</td>
           </tr>
+          {config.card && (
+            <tr>
+              <th>Card</th>
+              <td>
+                {account.cardStored ? (
+                  <>
+                    A card is stored and charged for the invoices to come.{' '}
+                    <button className="btn btn-small" onClick={dropCard} disabled={cardBusy}>
+                      Remove the card
+                    </button>
+                  </>
+                ) : (
+                  'No card is stored. One is kept with the first payment by card.'
+                )}
+              </td>
+            </tr>
+          )}
           <tr>
             <th>Billing address</th>
             <td>
@@ -247,7 +279,9 @@ export function InvoicePage({ number, account, config, onLogout, onExpired }: { 
               Open the PDF
             </a>
           </div>
-          {open && (config.siacoin ? <SiacoinPayment invoice={inv} onRefresh={load} /> : <p className="muted">The payment options for this invoice are not available yet.</p>)}
+          {open && config.card && <CardPayment invoice={inv} onRefresh={load} />}
+          {open && config.siacoin && <SiacoinPayment invoice={inv} onRefresh={load} />}
+          {open && !config.card && !config.siacoin && <p className="muted">The payment options for this invoice are not available yet.</p>}
         </>
       )}
       <div className="renter-links">

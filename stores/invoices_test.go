@@ -121,6 +121,18 @@ func TestInvoices(t *testing.T) {
 	if err := db.MarkInvoicePaid(inv.ID, PaidStripe, "pi_123", paidAt); err != nil {
 		t.Fatalf("MarkInvoicePaid again: %v", err)
 	}
+	if found, err := db.InvoiceByReference("pi_123"); err != nil || found.ID != inv.ID {
+		t.Errorf("InvoiceByReference: want the invoice, got %+v, %v", found, err)
+	}
+	if _, err := db.InvoiceByReference(""); !errors.Is(err, ErrNotFound) {
+		t.Errorf("InvoiceByReference of nothing: want ErrNotFound, got %v", err)
+	}
+	if err := db.MarkChargeTried(inv.ID, paidAt); err != nil {
+		t.Fatalf("MarkChargeTried: %v", err)
+	}
+	if tried, _ := db.Invoice(inv.ID); !tried.ChargeTriedAt.Equal(paidAt) {
+		t.Errorf("want the charge noted, got %+v", tried)
+	}
 	if err := db.MarkInvoicePaid(999, PaidManual, "", paidAt); !errors.Is(err, ErrNotFound) {
 		t.Errorf("paying nothing: want ErrNotFound, got %v", err)
 	}

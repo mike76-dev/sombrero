@@ -28,6 +28,7 @@ type fakeService struct {
 	resets     []string
 	password   map[string]string
 	workgroups []*fakeWorkgroup
+	events     []string // the types of the webhook events handled
 }
 
 func newFakeService() *fakeService {
@@ -166,6 +167,27 @@ func (f *fakeService) Usage(_ context.Context, r stores.Renter) (service.Usage, 
 }
 
 func (f *fakeService) SiacoinOffered() bool { return true }
+
+func (f *fakeService) CardOffered() bool { return true }
+
+// StripeCheckout sends an open invoice to a checkout page named after it.
+func (f *fakeService) StripeCheckout(_ context.Context, r stores.Renter, inv stores.Invoice) (string, error) {
+	if inv.Status != stores.InvoiceOpen {
+		return "", service.ValidationError("the invoice is not open")
+	}
+	return "https://checkout.example/" + inv.Number, nil
+}
+
+func (f *fakeService) RemoveCard(_ context.Context, r stores.Renter) error {
+	r.StripeMethod = ""
+	f.renters[r.Email] = r
+	return nil
+}
+
+func (f *fakeService) HandleStripeEvent(_ context.Context, ev service.StripeEvent, _ time.Time) error {
+	f.events = append(f.events, ev.Type)
+	return nil
+}
 
 func (f *fakeService) Received(inv stores.Invoice) (int64, error) { return 100, nil }
 
@@ -464,6 +486,12 @@ func TestInvoices(t *testing.T) {
 	if w := call(h, http.MethodPost, "/invoices/2027-00002/quote", nil, in); w.Code != http.StatusNotFound {
 		t.Errorf("a quote for another's invoice: want 404, got %d", w.Code)
 	}
+	if w := call(h, http.MethodPost, "/invoices/2027-00001/checkout", nil, in); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"url":"https://checkout.example/2027-00001"`) {
+		t.Errorf("POST /invoices/2027-00001/checkout: want the checkout link, got %d (%s)", w.Code, w.Body.String())
+	}
+	if w := call(h, http.MethodDelete, "/card", nil, in); w.Code != http.StatusNoContent {
+		t.Errorf("DELETE /card: want 204, got %d", w.Code)
+	}
 	if w := call(h, http.MethodGet, "/invoices/2027-00002", nil, in); w.Code != http.StatusNotFound {
 		t.Errorf("another renter's invoice: want 404, got %d", w.Code)
 	}
@@ -567,6 +595,34 @@ func TestPlanChange(t *testing.T) {
 	}
 	if w := call(h, http.MethodGet, "/usage", nil, in); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"quota":50000000000`) {
 		t.Errorf("GET /usage: want the quota, got %d (%s)", w.Code, w.Body.String())
+	}
+}
+
+// TestWebhook verifies that only events signed with the secret reach the service.
+func TestWebhook(t *testing.T) {
+	h, f := newHandler()
+	h.cfg.Stripe.WebhookSecret = "whsec_test"
+	payload := []byte(`{"id":"evt_1","type":"payment_intent.succeeded","data":{"object":{"id":"pi_1","metadata":{"invoice":"2027-00001"}}}}`)
+	post := func(signature string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/stripe/webhook", bytes.NewReader(payload))
+		if signature != "" {
+			req.Header.Set("Stripe-Signature", signature)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		return w
+	}
+	if w := post(""); w.Code != http.StatusBadRequest {
+		t.Errorf("an unsigned event: want 400, got %d", w.Code)
+	}
+	if w := post(service.StripeSignatureHeader("whsec_other", payload, time.Now())); w.Code != http.StatusBadRequest {
+		t.Errorf("an event signed with another secret: want 400, got %d", w.Code)
+	}
+	if w := post(service.StripeSignatureHeader("whsec_test", payload, time.Now().Add(-time.Hour))); w.Code != http.StatusBadRequest {
+		t.Errorf("an old event: want 400, got %d", w.Code)
+	}
+	if w := post(service.StripeSignatureHeader("whsec_test", payload, time.Now())); w.Code != http.StatusNoContent || len(f.events) != 1 || f.events[0] != "payment_intent.succeeded" {
+		t.Errorf("a signed event: want 204 and the event handled, got %d, %v", w.Code, f.events)
 	}
 }
 

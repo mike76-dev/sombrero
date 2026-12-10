@@ -72,6 +72,7 @@ type Renter struct {
 	Country         string       `json:"country"`
 	TaxID           string       `json:"taxID,omitempty"`
 	StripeCustomer  string       `json:"stripeCustomer,omitempty"`
+	StripeMethod    string       `json:"stripeMethod,omitempty"` // the card stored for later invoices
 	DepositIndex    uint64       `json:"depositIndex,omitempty"`
 	DepositAddress  string       `json:"depositAddress,omitempty"`
 	Credit          int64        `json:"credit"`
@@ -213,7 +214,7 @@ func nullTime(t time.Time) *time.Time {
 
 const renterColumns = `
 	r.id, r.email, r.handle, r.email_verified_at, r.plan, r.next_plan, r.connect_key, r.status, r.status_since,
-	r.billing_name, r.billing_address, r.country, r.tax_id, r.stripe_customer,
+	r.billing_name, r.billing_address, r.country, r.tax_id, r.stripe_customer, r.stripe_payment_method,
 	COALESCE(r.deposit_index, 0), COALESCE(r.deposit_address, ''), r.credit,
 	r.terms_version, r.terms_accepted_at, r.created_at, r.notes
 	FROM renters r
@@ -223,7 +224,7 @@ const renterColumns = `
 func scanRenter(row pgx.Row) (r Renter, err error) {
 	var verified, accepted *time.Time
 	err = row.Scan(&r.ID, &r.Email, &r.Handle, &verified, &r.Plan, &r.NextPlan, &r.ConnectKey, &r.Status, &r.StatusSince,
-		&r.BillingName, &r.BillingAddress, &r.Country, &r.TaxID, &r.StripeCustomer,
+		&r.BillingName, &r.BillingAddress, &r.Country, &r.TaxID, &r.StripeCustomer, &r.StripeMethod,
 		&r.DepositIndex, &r.DepositAddress, &r.Credit,
 		&r.TermsVersion, &accepted, &r.CreatedAt, &r.Notes)
 	if verified != nil {
@@ -300,11 +301,12 @@ func (db *Database) UpdateRenter(r Renter) error {
 		const query = `
 			UPDATE renters SET
 				email = $2, plan = $3, connect_key = $4, billing_name = $5, billing_address = $6, country = $7,
-				tax_id = $8, stripe_customer = $9, terms_version = $10, terms_accepted_at = $11, notes = $12, next_plan = $13
+				tax_id = $8, stripe_customer = $9, terms_version = $10, terms_accepted_at = $11, notes = $12, next_plan = $13,
+				stripe_payment_method = $14
 			WHERE id = $1
 		`
 		tag, err := tx.Exec(ctx, query, r.ID, NormalizeEmail(r.Email), r.Plan, r.ConnectKey, r.BillingName, r.BillingAddress, strings.ToUpper(r.Country),
-			r.TaxID, r.StripeCustomer, r.TermsVersion, nullTime(r.TermsAcceptedAt), r.Notes, r.NextPlan)
+			r.TaxID, r.StripeCustomer, r.TermsVersion, nullTime(r.TermsAcceptedAt), r.Notes, r.NextPlan, r.StripeMethod)
 		if isUniqueViolation(err) {
 			return ErrRenterExists
 		} else if err != nil {
