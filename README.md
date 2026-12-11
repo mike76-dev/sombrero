@@ -143,6 +143,8 @@ versioning:                   # optional: keeps the previous contents of replace
   maxAge: 720h                # optional: how long a version is kept; defaults to 720h (30 days), "never" keeps them forever
 activity:                     # optional: the activity feed of the shares (see below)
   retention: 2160h            # optional: how long an entry is kept; defaults to 2160h (90 days), "never" keeps them forever
+service:                      # optional: runs the server as a hosted service with renters, plans and invoices (see below)
+  enabled: false              # off unless set; needs the Normal mode and an `indexd` share
 ```
 The server can be started either as a standalone executable or as a service (the latter is preferred). For example, on Linux:
 ```Bash
@@ -238,7 +240,7 @@ curl -u "":<API_PASSWORD> -X PUT "http://127.0.0.1:9999/api/share/shared-indexd/
 ```
 
 ## Web UI
-The server ships with a web UI in two parts, built into the binary and served at the API address, so there is nothing separate to run or deploy. The administration, under `/admin`, covers the same ground as the API: open `http://127.0.0.1:9999/admin` in a browser and enter `<API_PASSWORD>` on the Settings page. The library, at the root, is for the accounts: it lets them log in with the credentials they use for the shares and browse, download, upload and manage their files in the browser, previous versions, folder history and deleted files included, and it requires the [file API](#file-api) to be enabled. The pages, the setup wizard, and how to build the UI are described in [web/README.md](web/README.md).
+The server ships with a web UI in two parts, built into the binary and served at the API address, so there is nothing separate to run or deploy. The administration, under `/admin`, covers the same ground as the API: open `http://127.0.0.1:9999/admin` in a browser and enter `<API_PASSWORD>` on the Settings page. The library, at the root, is for the accounts: it lets them log in with the credentials they use for the shares and browse, download, upload and manage their files in the browser, previous versions, folder history and deleted files included, and it requires the [file API](#file-api) to be enabled. The pages, the setup wizard, and how to build the UI are described in [web/README.md](web/README.md). A server that runs as a [hosted service](#hosted-service) serves a third part, the renter area, under `/renter`.
 
 ## Running in Docker
 The server can also run in a container. The image is published for `amd64` and `arm64` as `ghcr.io/mike76-dev/sombrero`, tagged with the version and with `latest`. It is the same for both modes, since the mode is read from `sombrero.yml` at startup, and it has the web UI built in. To build it from the source instead, run in the repository root:
@@ -569,6 +571,88 @@ On an `indexd` share the folder is served by a connection of its own, made once 
 curl -u "":<API_PASSWORD> -X POST "http://127.0.0.1:9999/api/connect/00000000-0000-0000-0000-000000000000/<SHARE_NAME>"
 ```
 The call returns a URL to approve, exactly as for any other workgroup. What anonymous uploads is then pinned under an app account of its own, with its own quota, so no workgroup pays for it. The server makes the folder itself; if a folder of that name is already there and belongs to somebody else, the share turns anonymous sessions away and says so in the log rather than handing that folder to everyone.
+
+## Hosted Service
+The server can be run as a storage service for other people. In that mode, the operator offers plans with a storage capacity and a price per month, and renters sign up for one, pay by the month and manage their own workgroups and members in a renter area served under `/renter`. All renters share one `indexd` share of the operator's indexer; every renter gets an app account of their own there, with the plan's capacity as its quota, so the renters' data are kept apart and each renter pays for what they store. The operator's workgroups and shares are unaffected and continue to work as described above.
+
+The service needs the Normal mode, the administration API of the `indexd` node, and a mail server for the messages to the renters. It is turned on and configured by the `service` section of the config file:
+```YAML
+service:
+  enabled: true
+  publicURL: https://storage.example.com # the address under which the renters reach this server; the links in the mails and the return
+                                         # from the payment page use it, so it is required for the signup and for online payments
+  share: shared                          # the `indexd` share the renters' workgroups are connected to
+  termsVersion: 2027-01                  # optional: the version of the terms of service a signup accepts, printed on the invoices
+  terms: terms.html                      # optional: the terms of service as an HTML fragment, shown in the renter area;
+                                         # relative to the directory of the config file unless absolute
+  signup: true                           # optional: lets visitors sign up; if omitted, renters are created by the operator only
+  indexdAdmin:
+    address: http://127.0.0.1:9970       # the address of the `indexd` API
+    password: <INDEXD_ADMIN_PASSWORD>    # the admin password of `indexd`, for the app accounts and the quotas
+  mail:                                  # the SMTP account the service sends from; TLS from the start on port 465, STARTTLS on any other
+    host: smtp.example.net
+    port: 465
+    user: service@example.com
+    password: <MAILBOX_PASSWORD>
+    from: service@example.com
+  billing:
+    currency: EUR                        # the ISO 4217 code of the currency the plans are priced and the invoices issued in
+    leadTime: 168h                       # optional: how long before a period its invoice is issued; defaults to 168h (7 days)
+    grace: 168h                          # optional: how long an overdue renter keeps full access; defaults to 168h (7 days)
+    restriction: 336h                    # optional: how long after that the renter may read but not write; defaults to 336h (14 days)
+    retention: 1440h                     # optional: how long a suspended renter's data are kept; defaults to 1440h (60 days)
+    issuer: |                            # the operator's name, address and tax identifiers, printed on the invoices line by line
+      Example Storage
+      Musterstraße 1
+      12345 Musterstadt
+      VAT ID DE123456789
+    tax:                                 # the tax rule the invoices follow (see below)
+      home: DE
+      rates:
+        DE: 19
+      otherRate: 0
+      otherNote: Not subject to tax in the country of the provider.
+      businessArea: [AT, BE, FR]
+      businessNote: Reverse charge. The recipient is liable for the tax.
+  wallet:                                # optional: payments in Siacoin, received through a `walletd` node (see below)
+    address: http://127.0.0.1:9984
+    password: <WALLETD_PASSWORD>
+    walletID: "1"                        # the watch-only wallet at `walletd` the deposit addresses are added to
+    seed: <RECOVERY_PHRASE>              # the recovery phrase the deposit addresses are derived from
+    unlockConfirmations: 1               # optional: confirmations after which a payment counts; defaults to 1
+    finalConfirmations: 6                # optional: confirmations after which it is final; defaults to 6
+    rateStaleAfter: 1h                   # optional: how old the exchange rate may be to quote at; defaults to 1h
+    quoteWindow: 30m                     # optional: how long a quoted amount is valid; defaults to 30m
+    tolerance: 1                         # optional: how many percent short of the quote a payment may be and still settle; defaults to 1
+  stripe:                                # optional: online payments through Stripe (see below)
+    secretKey: <SECRET_KEY>              # a secret key with write access to Customers, Checkout Sessions, PaymentIntents and PaymentMethods
+    webhookSecret: <WEBHOOK_SECRET>      # the signing secret of the webhook endpoint
+```
+
+### Plans and renters
+The plans are edited on the Plans page of the administration: each has a key, a name, a capacity, a monthly price, and the number of workgroups and of members per workgroup it allows. A plan that is not active is kept for the renters who are on it, but is not offered to new ones.
+
+A renter is either created by the operator on the Renters page, or signs up on their own at `/renter/signup` when `signup` is set. A signup asks for an e-mail address, a password, a handle, the plan, the billing details, and the acceptance of the terms; the address is verified by a link sent to it, after which the first invoice is issued. The renter becomes active when it is paid, and the service then creates the app account at the `indexd` node, applies the plan's quota, and lets the renter create their workgroups and members in the renter area. Those are ordinary workgroups and accounts of this server, connected to the renters' share with the renter's key, so they log in to the library and connect to the share like any other account.
+
+In the renter area, a renter sees the plan, the storage used, the invoices with their documents, the workgroups and their members, and may change the plan. A change to a larger plan takes effect at once and is invoiced for the days left of the current period; a change to a smaller one takes effect when the next period starts, provided that the data and the workgroups fit.
+
+### Invoices and payment
+Invoices are issued monthly in advance, `leadTime` before the period starts, and are due on the period's first day; the first one at signup is due `leadTime` after it is issued. Every invoice is numbered by year, rendered as a PDF once at issue, and sent to the renter by mail with the link to its page. The tax follows the `tax` rule: a renter in the `home` country pays the rate given for it under `rates`, as does a renter in any other country listed there; a business renter with a tax ID in a country of the `businessArea` other than `home` pays no tax and is told why by `businessNote`; a renter in a country without a rate pays `otherRate` with `otherNote`, or the home rate where `otherRate` is not set. An operator who charges no tax at all sets `exempt: true` and the sentence to print as `exemptNote`. The rates are percentages; the amounts are kept in the smallest unit of the currency.
+
+An unpaid invoice moves the renter along a ladder: full access for `grace` after the due date, then reading only for `restriction`, then no access at all. A suspended renter whose data have been kept for `retention` is reported in the log for the operator to close. Payment at any step restores the access. The billing runs every hour.
+
+A renter pays an invoice in one of two ways, or the operator marks it paid by hand on the Renters page:
+
+- **Online, through Stripe.** The renter is sent to Stripe's payment page for the amount, with whatever payment methods the Stripe account offers, and the method used is kept for the invoices to come, which are charged without the renter's doing. The stored method is named on the renter's overview and can be removed there. A charge that fails is told to the renter by mail with the link to pay by hand; a payment the bank confirms later, such as a direct debit, leaves the invoice marked as being processed until Stripe reports the result. Stripe calls back at `<publicURL>/renter/api/stripe/webhook`, so a webhook endpoint for the events `checkout.session.completed`, `payment_intent.succeeded`, `payment_intent.payment_failed` and `charge.refunded` has to be registered in the Stripe dashboard, and its signing secret put into the config file. Stripe is given the invoice number and the amount, and the renter's e-mail address, billing name and handle for the customer record, and nothing else. A refund made in the Stripe dashboard marks the invoice refunded here.
+- **In Siacoin, through `walletd`.** The renter is quoted the amount in siacoins at the exchange rate of the `indexd` node's explorer, to a deposit address of their own that is derived from the `seed` and registered with the watch-only wallet `walletID` at `walletd`. The quote is valid for `quoteWindow`; a payment within `tolerance` percent of it settles the invoice at `unlockConfirmations`, and an amount above the invoice is credited to the renter, as is a payment that arrives late. The service only watches the wallet, every minute, and never spends from it; the operator sweeps the coins with the seed elsewhere. The wallet at `walletd` has to exist as a watch-only wallet before the first quote is made, and the password is the API password of `walletd`.
+
+A credit on a renter's account is applied to their next invoices. The operator may adjust it on the Renters page, for example to record a payment received outside both ways.
+
+### For the books
+The Renters page exports the invoices of a month and the Siacoin payments received in it as CSV files. The invoice export has one row per invoice with the renter's handle, e-mail address, country and tax ID, the period, the plan, the amounts, the tax rate, the status, and how and when it was paid; the ledger export has one row per Siacoin output with its value, the rate it was valued at, the invoice it settled, and the part credited to the renter.
+
+### The renter area
+The renter area is served at the API address under `/renter`, next to the library and the administration, and needs the reverse proxy described below in the same way. Its pages are the signup, the login with the password reset, the overview with the plan, the storage, the payment method and the credit, the invoices with the payment options, the workgroups with their members, and the terms of service. The renter area and the library are two different logins: a renter logs in to the former with their e-mail address, the members of their workgroups log in to the latter with their account credentials.
 
 ## Lite Mode
 If you only intend to connect to `renterd` shares, you can run the server in the Lite mode by setting `mode: lite` in the config file. In this mode, no PostgreSQL database is required: the shares, workgroups, accounts, access policies, and the ban list are kept in a JSON file (`store.json`) in the data directory, and the `database` and `indexd` sections of the config file may be omitted. `indexd` shares are not supported in the Lite mode.
