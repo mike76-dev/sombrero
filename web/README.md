@@ -1,6 +1,6 @@
 # Sombrero Web UI
 
-The web UI is a React + TypeScript single-page app in two parts, built into the server binary and served at the API address, so there is nothing separate to run or deploy. The library, at the root, is for the accounts: it shows them their shares in the browser. The administration, under `/admin`, is for the operator and covers the same ground as the API: workgroups, accounts, shares, access policies, share connections, host bans, and the server statistics. Open `http://127.0.0.1:9999/admin` in a browser and enter the API password (`api.password` from `sombrero.yml`) on the **Settings** page.
+The web UI is a React + TypeScript single-page app in three parts, built into the server binary and served at the API address, so there is nothing separate to run or deploy. The library, at the root, is for the accounts: it shows them their shares in the browser. The administration, under `/admin`, is for the operator and covers the same ground as the API: workgroups, accounts, shares, access policies, share connections, host bans, and the server statistics. Open `http://127.0.0.1:9999/admin` in a browser and enter the API password (`api.password` from `sombrero.yml`) on the **Settings** page. The renter area, under `/renter`, is for the renters of a server that runs as a [hosted service](../README.md#hosted-service), and is served only then.
 
 ## Library
 
@@ -93,6 +93,28 @@ Server statistics across all shares: version, uptime, sessions, data transferred
 ### Settings
 
 The address and the password the UI uses to reach the API. The address is `/api` when the UI is served by the server itself, which is the normal case.
+
+### Plans
+
+Shown on a server that runs as a [hosted service](../README.md#hosted-service). The plans the renters choose from, each with its key, name, quota, net price per month, and the number of members per workgroup and of workgroups it allows, and whether it is offered or retired. **New plan** creates one, and a plan in the list is opened for editing; saving a plan writes its quota to the indexer, which is where the capacity is enforced. A retired plan is kept for the renters who are on it and is not offered to new ones.
+
+### Renters
+
+Shown on a server that runs as a hosted service. The list has every renter with their e-mail address, handle, plan, status, the number of workgroups, the data stored and the amount open; it reloads when the tab comes back into view, so a payment made elsewhere shows without a click. **Create renter** makes one by hand, as an alternative to the signup: the e-mail address, handle and plan are required, the password is optional, and the billing details, a workgroup suffix and a first member may be given at once. A renter made here starts pending, with no invoice.
+
+A renter opens to their details, which are edited and saved on the spot, and their status with the time it was reached, the credit, and the plan they move to when the period ends, where a change is pending. **Activate** provisions a pending renter at the indexer and makes them active, **Restrict** and **Suspend** move them down the ladder by hand, and **Close** ends the subscription and deletes their accounts at the indexer; a closed renter's data are gone. Below are the workgroups, each with its members and a button to delete it, with the forms to add a workgroup, named after the handle with an optional suffix, and a member to one of them.
+
+The invoices follow, with the number, period, total, status and due date of each, and the document of an issued one to download. **Mark paid** settles an open invoice paid outside the server, for example by bank transfer, and **Void** cancels one, which gives the renter back the credit it used; neither is offered for a paid invoice, whose way back is a refund. **Issue the next invoice** bills the period after the last one invoiced ahead of the hourly run. **Adjust credit** adds to or takes from the renter's credit, which the next invoices apply.
+
+**Export for the books** at the end of the page downloads the invoices of a month, or the Siacoin payments received in it, as a CSV file.
+
+## Renter area
+
+The renter area, under `/renter`, is where a renter manages their subscription; the members of their workgroups use the library like any other account. The signup page, at `/renter/signup` where the operator has opened it, asks for the e-mail address, a password, the handle, the plan, the billing details and the acceptance of the terms, and sends a verification link to the address; opening the link logs the renter in and shows the first invoice. The login page takes the e-mail address and the password, and **Forgotten password** sends a link to the address for choosing a new one.
+
+The overview shows the plan with the storage used, the handle, the credit, the payment method stored for the invoices to come, which **Remove the payment method** takes away, and the billing details, which the operator changes on request. **Change the plan** offers the plans on offer: a larger one takes effect at once, with an invoice for the days left of the period, a smaller one when the period ends. The invoices are listed with their status, and each opens to its amounts, its PDF, and, while it is open, the ways to pay it: **Pay online** leads to the payment page of the payment service and returns to the invoice, which updates on its own once the payment is confirmed; **Payment in Siacoin** shows the address and the amount to send, valid for the time stated, and updates as the payment is seen and confirmed. An invoice with a payment under way, such as a direct debit the bank has yet to confirm, says so in place of the payment options.
+
+The workgroups page lists the renter's workgroups with their members, and adds a workgroup, adds a member to one, changes a member's password, or removes either, within the limits of the plan. The terms of service are at `/renter/terms`, as the operator published them.
 
 ## Building the UI
 
