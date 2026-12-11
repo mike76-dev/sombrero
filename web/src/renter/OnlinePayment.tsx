@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react'
 import { Invoice, checkout, describe } from './api'
 
-// CardPayment sends the renter to the checkout for the invoice and, back from
+// OnlinePayment sends the renter to the checkout for the invoice and, back from
 // it, waits for the payment to be confirmed.
-export function CardPayment({ invoice, onRefresh }: { invoice: Invoice; onRefresh: () => void }) {
+export function OnlinePayment({ invoice, onRefresh }: { invoice: Invoice; onRefresh: () => void }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const returned = new URLSearchParams(location.search).get('paid') === '1'
@@ -32,17 +32,20 @@ export function CardPayment({ invoice, onRefresh }: { invoice: Invoice; onRefres
 
   return (
     <div className="stack">
-      <h3 className="card-title">Payment by card</h3>
+      <h3 className="card-title">Online payment</h3>
       {returned ? (
         <p className="muted">The payment is being confirmed. This page updates on its own; the invoice shows as paid once the confirmation has arrived.</p>
       ) : (
         <>
           <div className="row">
             <button className="btn btn-primary" onClick={pay} disabled={busy}>
-              Pay by card
+              Pay online
             </button>
           </div>
-          <p className="muted">The payment is made on a secure page of the card service. The card is kept there for the invoices to come and can be removed on the overview.</p>
+          <p className="muted">
+            The payment is made on a secure page of the payment service, by card or by another method offered there. The payment method is kept for the invoices
+            to come and can be removed on the overview.
+          </p>
         </>
       )}
       {error && <div className="banner banner-error">{error}</div>}

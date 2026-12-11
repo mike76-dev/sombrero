@@ -20,6 +20,7 @@ type fakeStripe struct {
 	detached  []string
 	status    string // what a charge comes back as; succeeded by default
 	fail      error
+	noLabel   bool // the method lookup fails
 }
 
 func (f *fakeStripe) CreateCustomer(_ context.Context, email, name, handle string) (string, error) {
@@ -56,6 +57,13 @@ func (f *fakeStripe) CreatePaymentIntent(_ context.Context, p IntentParams) (Int
 func (f *fakeStripe) PaymentIntent(_ context.Context, id string) (Intent, error) {
 	in := Intent{ID: id, Status: "succeeded", PaymentMethod: "pm_" + id, Customer: "cus_1"}
 	return in, nil
+}
+
+func (f *fakeStripe) PaymentMethod(_ context.Context, id string) (Method, error) {
+	if f.noLabel {
+		return Method{}, errors.New("no such method")
+	}
+	return Method{ID: id, Type: "card", Label: "Visa ending in 4242"}, nil
 }
 
 func (f *fakeStripe) DetachPaymentMethod(_ context.Context, id string) error {
@@ -101,8 +109,8 @@ func TestStripeCheckout(t *testing.T) {
 	if got, _ := db.Invoice(inv.ID); got.Status != stores.InvoicePaid || got.PaidVia != stores.PaidStripe || got.PaidReference != "pi_checkout" {
 		t.Errorf("want the invoice paid by the session's payment, got %+v", got)
 	}
-	if r, _ = db.Renter(r.ID); r.StripeMethod != "pm_pi_checkout" {
-		t.Errorf("want the card stored, got %+v", r)
+	if r, _ = db.Renter(r.ID); r.StripeMethod != "pm_pi_checkout" || r.StripeLabel != "Visa ending in 4242" {
+		t.Errorf("want the method stored with its label, got %+v", r)
 	}
 	// The intent's own event follows and changes nothing.
 	intent := map[string]any{"id": "pi_checkout", "status": "succeeded", "metadata": map[string]string{"invoice": inv.Number}}
@@ -129,11 +137,81 @@ func TestStripeCheckout(t *testing.T) {
 		t.Errorf("an event of no interest: %v", err)
 	}
 
-	if err := s.RemoveCard(ctx, r); err != nil || len(fs.detached) != 1 || fs.detached[0] != "pm_pi_checkout" {
-		t.Errorf("RemoveCard: want the card detached, got %v, %v", fs.detached, err)
+	if err := s.RemoveMethod(ctx, r); err != nil || len(fs.detached) != 1 || fs.detached[0] != "pm_pi_checkout" {
+		t.Errorf("RemoveMethod: want the method detached, got %v, %v", fs.detached, err)
 	}
-	if r, _ = db.Renter(r.ID); r.StripeMethod != "" {
-		t.Errorf("want the card off the renter, got %+v", r)
+	if r, _ = db.Renter(r.ID); r.StripeMethod != "" || r.StripeLabel != "" {
+		t.Errorf("want the method off the renter, got %+v", r)
+	}
+}
+
+// TestStripeProcessing verifies a payment the bank confirms later: the session
+// leaves the invoice open with the payment under way, nothing is charged
+// meanwhile, and the intent's event settles or clears it.
+func TestStripeProcessing(t *testing.T) {
+	s, db, _, _, r, inv := siacoinService(t)
+	mailer := &recordingMailer{}
+	s.SetMailer(mailer)
+	fs := &fakeStripe{noLabel: true}
+	s.SetStripe(fs)
+	ctx := context.Background()
+	now := at("2026-03-10T12:30:00Z")
+
+	session := map[string]any{"customer": "cus_1", "payment_intent": "pi_debit", "payment_status": "unpaid", "metadata": map[string]string{"invoice": inv.Number}}
+	if err := s.HandleStripeEvent(ctx, event("checkout.session.completed", session), now); err != nil {
+		t.Fatalf("HandleStripeEvent: %v", err)
+	}
+	if got, _ := db.Invoice(inv.ID); got.Status != stores.InvoiceOpen || got.Pending != "pi_debit" {
+		t.Errorf("want the invoice open with the payment under way, got %+v", got)
+	}
+	if r, _ = db.Renter(r.ID); r.StripeMethod != "pm_pi_debit" || r.StripeLabel != "" {
+		t.Errorf("want the method stored without a label, got %+v", r)
+	}
+	if err := s.Bill(ctx, now.Add(time.Hour)); err != nil || len(fs.intents) != 0 {
+		t.Errorf("want no charge while the payment is under way, got %d charges, %v", len(fs.intents), err)
+	}
+	intent := map[string]any{"id": "pi_debit", "status": "succeeded", "metadata": map[string]string{"invoice": inv.Number}}
+	if err := s.HandleStripeEvent(ctx, event("payment_intent.succeeded", intent), now.Add(48*time.Hour)); err != nil {
+		t.Fatalf("the succeeded event: %v", err)
+	}
+	if got, _ := db.Invoice(inv.ID); got.Status != stores.InvoicePaid || got.Pending != "" {
+		t.Errorf("want the invoice paid with nothing under way, got %+v", got)
+	}
+
+	// A stored method charged off-session can be processing as well; a failure then clears it.
+	fs.status = "processing"
+	if err := s.Bill(ctx, at("2026-04-04T09:00:00Z")); err != nil {
+		t.Fatalf("Bill: %v", err)
+	}
+	invoices, _ := db.Invoices(r.ID)
+	if len(invoices) != 2 || invoices[0].Status != stores.InvoiceOpen || invoices[0].Pending != "pi_1" || len(mailer.sent) != 1 {
+		t.Fatalf("want the new invoice open with the charge under way and only its own mail, got %+v, %d mails", invoices, len(mailer.sent))
+	}
+	failed := map[string]any{"id": "pi_1", "status": "requires_payment_method", "metadata": map[string]string{"invoice": invoices[0].Number}}
+	if err := s.HandleStripeEvent(ctx, event("payment_intent.payment_failed", failed), at("2026-04-06T09:00:00Z")); err != nil {
+		t.Fatalf("the failed event: %v", err)
+	}
+	if got, _ := db.Invoice(invoices[0].ID); got.Pending != "" {
+		t.Errorf("want the failed payment cleared, got %+v", got)
+	}
+	if len(mailer.sent) != 2 || !strings.Contains(mailer.sent[1].Body, "The stored payment method could not be charged") {
+		t.Errorf("want the renter told without a label, got %+v", mailer.sent)
+	}
+}
+
+// TestMethodLabel verifies how the methods read to the renter.
+func TestMethodLabel(t *testing.T) {
+	for _, c := range []struct{ kind, brand, last4, bank, want string }{
+		{"card", "visa", "4242", "", "Visa ending in 4242"},
+		{"card", "", "", "", "Card"},
+		{"sepa_debit", "", "3000", "", "SEPA direct debit ending in 3000"},
+		{"us_bank_account", "", "6789", "STRIPE TEST BANK", "Bank account at STRIPE TEST BANK ending in 6789"},
+		{"klarna", "", "", "", "Klarna"},
+		{"", "", "", "", "Payment method"},
+	} {
+		if got := methodLabel(c.kind, c.brand, c.last4, c.bank); got != c.want {
+			t.Errorf("methodLabel(%q, %q, %q, %q): want %q, got %q", c.kind, c.brand, c.last4, c.bank, c.want, got)
+		}
 	}
 }
 

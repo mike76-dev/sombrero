@@ -60,7 +60,8 @@ type Invoice struct {
 	PaidAt        time.Time     `json:"paidAt,omitzero"`
 	PaidVia       PaymentMethod `json:"paidVia,omitempty"`
 	PaidReference string        `json:"paidReference,omitempty"`
-	ChargeTriedAt time.Time     `json:"chargeTriedAt,omitzero"` // the last charge of the stored card
+	ChargeTriedAt time.Time     `json:"chargeTriedAt,omitzero"`     // the last charge of the stored method
+	Pending       string        `json:"pendingReference,omitempty"` // the payment under way, such as a direct debit not yet confirmed
 	CreatedAt     time.Time     `json:"createdAt"`
 }
 
@@ -145,7 +146,7 @@ func (db *Database) CreateInvoice(inv Invoice) (Invoice, error) {
 
 const invoiceColumns = `
 	id, COALESCE(number, ''), renter, period_start, period_end, plan, plan_name, currency, net, tax_rate, tax,
-	credit_applied, total, tax_note, status, issued_at, due_at, paid_at, paid_via, paid_reference, charge_attempted_at, created_at
+	credit_applied, total, tax_note, status, issued_at, due_at, paid_at, paid_via, paid_reference, charge_attempted_at, pending_reference, created_at
 	FROM invoices
 `
 
@@ -153,7 +154,7 @@ const invoiceColumns = `
 func scanInvoice(row pgx.Row) (inv Invoice, err error) {
 	var issued, due, paid, tried *time.Time
 	err = row.Scan(&inv.ID, &inv.Number, &inv.Renter, &inv.PeriodStart, &inv.PeriodEnd, &inv.Plan, &inv.PlanName, &inv.Currency, &inv.Net, &inv.TaxRate, &inv.Tax,
-		&inv.CreditApplied, &inv.Total, &inv.TaxNote, &inv.Status, &issued, &due, &paid, &inv.PaidVia, &inv.PaidReference, &tried, &inv.CreatedAt)
+		&inv.CreditApplied, &inv.Total, &inv.TaxNote, &inv.Status, &issued, &due, &paid, &inv.PaidVia, &inv.PaidReference, &tried, &inv.Pending, &inv.CreatedAt)
 	if issued != nil {
 		inv.IssuedAt = *issued
 	}
@@ -314,7 +315,22 @@ func (db *Database) InvoicesBetween(from, to time.Time) (invoices []Invoice, err
 func (db *Database) MarkInvoicePaid(id int, via PaymentMethod, reference string, at time.Time) error {
 	return db.txn(func(ctx context.Context, tx pgx.Tx) error {
 		return setInvoiceStatus(ctx, tx, id, []InvoiceStatus{InvoiceOpen, InvoiceOverdue}, InvoicePaid,
-			"paid_via = $3, paid_reference = $4, paid_at = $5", via, reference, at)
+			"paid_via = $3, paid_reference = $4, paid_at = $5, pending_reference = ''", via, reference, at)
+	})
+}
+
+// MarkInvoicePending notes the payment under way for the invoice, or takes it
+// off again when cleared with its reference.
+func (db *Database) MarkInvoicePending(id int, reference string) error {
+	return db.txn(func(ctx context.Context, tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, "UPDATE invoices SET pending_reference = $2 WHERE id = $1", id, reference)
+		if err != nil {
+			return fmt.Errorf("failed to note the payment: %w", err)
+		}
+		if tag.RowsAffected() == 0 {
+			return ErrNotFound
+		}
+		return nil
 	})
 }
 

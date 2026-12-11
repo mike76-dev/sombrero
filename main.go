@@ -290,7 +290,7 @@ func main() {
 			log.Printf("Service: Siacoin payments are received through walletd at %s", cfg.Service.Wallet.Address)
 		}
 		if cfg.Service.Stripe.Enabled() {
-			log.Printf("Service: card payments go through Stripe; the webhook endpoint is %s/renter/api/stripe/webhook", strings.TrimSuffix(cfg.Service.PublicURL, "/"))
+			log.Printf("Service: online payments go through Stripe; the webhook endpoint is %s/renter/api/stripe/webhook", strings.TrimSuffix(cfg.Service.PublicURL, "/"))
 		}
 		switch {
 		case cfg.Service.Mail.Host == "":

@@ -133,6 +133,21 @@ func TestInvoices(t *testing.T) {
 	if tried, _ := db.Invoice(inv.ID); !tried.ChargeTriedAt.Equal(paidAt) {
 		t.Errorf("want the charge noted, got %+v", tried)
 	}
+	if err := db.MarkInvoicePending(second.ID, "pi_sepa"); err != nil {
+		t.Fatalf("MarkInvoicePending: %v", err)
+	}
+	if pending, _ := db.Invoice(second.ID); pending.Pending != "pi_sepa" {
+		t.Errorf("want the payment under way noted, got %+v", pending)
+	}
+	if err := db.MarkInvoicePaid(second.ID, PaidStripe, "pi_sepa", paidAt); err != nil {
+		t.Fatalf("MarkInvoicePaid of the pending invoice: %v", err)
+	}
+	if settled, _ := db.Invoice(second.ID); settled.Pending != "" {
+		t.Errorf("want the payment under way cleared by the payment, got %+v", settled)
+	}
+	if err := db.ReopenInvoice(second.ID); err != nil {
+		t.Fatalf("ReopenInvoice: %v", err)
+	}
 	if err := db.MarkInvoicePaid(999, PaidManual, "", paidAt); !errors.Is(err, ErrNotFound) {
 		t.Errorf("paying nothing: want ErrNotFound, got %v", err)
 	}

@@ -20,8 +20,8 @@ import (
 )
 
 var (
-	// ErrCardOff is returned when no Stripe account is configured to take cards.
-	ErrCardOff = errors.New("card payments are not offered")
+	// ErrOnlineOff is returned when no Stripe account is configured to take online payments.
+	ErrOnlineOff = errors.New("online payments are not offered")
 	// ErrStripe is in every error of a request Stripe did not answer well.
 	ErrStripe = errors.New("Stripe API")
 	// ErrBadSignature is returned for a webhook event not signed with the secret, or too old.
@@ -35,11 +35,20 @@ type Stripe interface {
 	CreateCheckoutSession(ctx context.Context, p CheckoutParams) (string, error)
 	CreatePaymentIntent(ctx context.Context, p IntentParams) (Intent, error)
 	PaymentIntent(ctx context.Context, id string) (Intent, error)
+	PaymentMethod(ctx context.Context, id string) (Method, error)
 	DetachPaymentMethod(ctx context.Context, id string) error
 }
 
+// Method is a payment method as the renter knows it: its type at Stripe, and
+// a label such as "Visa ending in 4242".
+type Method struct {
+	ID    string
+	Type  string
+	Label string
+}
+
 // CheckoutParams is a Checkout session for an invoice: the renter pays the
-// amount once and the card is kept for the invoices to come.
+// amount once and the payment method is kept for the invoices to come.
 type CheckoutParams struct {
 	Customer   string
 	Currency   string
@@ -49,8 +58,8 @@ type CheckoutParams struct {
 	CancelURL  string
 }
 
-// IntentParams is an off-session charge of the stored card for an invoice; the
-// key keeps a retried request from charging twice.
+// IntentParams is an off-session charge of the stored method for an invoice;
+// the key keeps a retried request from charging twice.
 type IntentParams struct {
 	Customer       string
 	PaymentMethod  string
@@ -61,7 +70,8 @@ type IntentParams struct {
 }
 
 // Intent is a PaymentIntent as far as the service reads it. Status is Stripe's
-// word for where it stands; succeeded is the one that pays.
+// word for where it stands; succeeded is the one that pays, processing is a
+// payment the bank has yet to confirm.
 type Intent struct {
 	ID            string `json:"id"`
 	Status        string `json:"status"`
@@ -120,8 +130,8 @@ func (s *StripeAPI) CreateCheckoutSession(ctx context.Context, p CheckoutParams)
 	return out.URL, err
 }
 
-// CreatePaymentIntent charges the stored card off-session. A card that declines
-// or asks for the renter is not an error of the request: the intent says so.
+// CreatePaymentIntent charges the stored method off-session. A method that
+// declines or asks for the renter is not an error of the request: the intent says so.
 func (s *StripeAPI) CreatePaymentIntent(ctx context.Context, p IntentParams) (Intent, error) {
 	var out Intent
 	form := url.Values{
@@ -141,14 +151,72 @@ func (s *StripeAPI) CreatePaymentIntent(ctx context.Context, p IntentParams) (In
 	return out, err
 }
 
-// PaymentIntent reads the intent, for the card a Checkout session saved.
+// PaymentIntent reads the intent, for the method a Checkout session saved.
 func (s *StripeAPI) PaymentIntent(ctx context.Context, id string) (Intent, error) {
 	var out Intent
 	err := s.call(ctx, http.MethodGet, "/payment_intents/"+url.PathEscape(id), nil, "", &out)
 	return out, err
 }
 
-// DetachPaymentMethod forgets the card at Stripe.
+// PaymentMethod reads the method, for its type and the label the renter sees.
+func (s *StripeAPI) PaymentMethod(ctx context.Context, id string) (Method, error) {
+	// The details sit under a field named after the type: card, sepa_debit and so on.
+	var raw map[string]json.RawMessage
+	if err := s.call(ctx, http.MethodGet, "/payment_methods/"+url.PathEscape(id), nil, "", &raw); err != nil {
+		return Method{}, err
+	}
+	var m Method
+	json.Unmarshal(raw["id"], &m.ID)
+	json.Unmarshal(raw["type"], &m.Type)
+	var details struct {
+		Brand    string `json:"brand"`
+		Last4    string `json:"last4"`
+		BankName string `json:"bank_name"`
+	}
+	json.Unmarshal(raw[m.Type], &details)
+	m.Label = methodLabel(m.Type, details.Brand, details.Last4, details.BankName)
+	return m, nil
+}
+
+// methodNames is how the types of methods Stripe offers read to the renter; a
+// type not listed reads as Stripe spells it, with spaces.
+var methodNames = map[string]string{
+	"card":            "Card",
+	"sepa_debit":      "SEPA direct debit",
+	"bacs_debit":      "Bacs direct debit",
+	"acss_debit":      "Pre-authorized debit",
+	"us_bank_account": "Bank account",
+	"au_becs_debit":   "BECS direct debit",
+	"link":            "Link",
+	"paypal":          "PayPal",
+	"revolut_pay":     "Revolut Pay",
+	"amazon_pay":      "Amazon Pay",
+}
+
+// methodLabel names a method for the renter: the card's brand, or the kind of
+// account, with the last digits where the bank gives them.
+func methodLabel(kind, brand, last4, bank string) string {
+	name := methodNames[kind]
+	switch {
+	case kind == "card" && brand != "":
+		name = brand
+	case name == "":
+		name = strings.ReplaceAll(kind, "_", " ")
+	}
+	if name == "" {
+		name = "payment method"
+	}
+	name = strings.ToUpper(name[:1]) + name[1:]
+	if bank != "" {
+		name += " at " + bank
+	}
+	if last4 != "" {
+		name += " ending in " + last4
+	}
+	return name
+}
+
+// DetachPaymentMethod forgets the method at Stripe.
 func (s *StripeAPI) DetachPaymentMethod(ctx context.Context, id string) error {
 	return s.call(ctx, http.MethodPost, "/payment_methods/"+url.PathEscape(id)+"/detach", url.Values{}, "", nil)
 }
@@ -280,13 +348,13 @@ func stripeSignature(secret, timestamp string, payload []byte) string {
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
-// CardOffered says whether invoices can be paid by card.
-func (s *Service) CardOffered() bool { return s.stripe != nil }
+// OnlineOffered says whether invoices can be paid online, through Stripe.
+func (s *Service) OnlineOffered() bool { return s.stripe != nil }
 
 // SetStripe replaces the Stripe client, for the tests.
 func (s *Service) SetStripe(c Stripe) { s.stripe = c }
 
-// stripeCustomer is the renter's customer at Stripe, made on the first card payment.
+// stripeCustomer is the renter's customer at Stripe, made on the first online payment.
 func (s *Service) stripeCustomer(ctx context.Context, r stores.Renter) (stores.Renter, error) {
 	if r.StripeCustomer != "" {
 		return r, nil
@@ -300,10 +368,10 @@ func (s *Service) stripeCustomer(ctx context.Context, r stores.Renter) (stores.R
 }
 
 // StripeCheckout opens a Checkout session for the rest of the invoice and
-// returns where the renter pays; the card is kept for the invoices to come.
+// returns where the renter pays; the method is kept for the invoices to come.
 func (s *Service) StripeCheckout(ctx context.Context, r stores.Renter, inv stores.Invoice) (string, error) {
 	if s.stripe == nil {
-		return "", ErrCardOff
+		return "", ErrOnlineOff
 	}
 	if inv.Status != stores.InvoiceOpen && inv.Status != stores.InvoiceOverdue {
 		return "", ValidationError("the invoice is not open")
@@ -325,8 +393,8 @@ func (s *Service) StripeCheckout(ctx context.Context, r stores.Renter, inv store
 	})
 }
 
-// RemoveCard forgets the stored card, here and at Stripe.
-func (s *Service) RemoveCard(ctx context.Context, r stores.Renter) error {
+// RemoveMethod forgets the stored payment method, here and at Stripe.
+func (s *Service) RemoveMethod(ctx context.Context, r stores.Renter) error {
 	if r.StripeMethod == "" {
 		return nil
 	}
@@ -335,18 +403,18 @@ func (s *Service) RemoveCard(ctx context.Context, r stores.Renter) error {
 			return err
 		}
 	}
-	r.StripeMethod = ""
+	r.StripeMethod, r.StripeLabel = "", ""
 	return s.store.UpdateRenter(r)
 }
 
-// chargeRetry is how long a failed charge of the stored card waits for the next try.
+// chargeRetry is how long a failed charge of the stored method waits for the next try.
 const chargeRetry = 24 * time.Hour
 
-// chargeCard charges the renter's stored card for the rest of the invoice, where
-// one is stored and the last try is a day old. A charge that does not succeed is
-// told to the renter with the link to pay by hand.
-func (s *Service) chargeCard(ctx context.Context, r stores.Renter, inv stores.Invoice, now time.Time) error {
-	if s.stripe == nil || r.StripeMethod == "" || r.StripeCustomer == "" {
+// chargeMethod charges the renter's stored method for the rest of the invoice,
+// where one is stored, no payment is under way and the last try is a day old. A
+// charge that does not succeed is told to the renter with the link to pay by hand.
+func (s *Service) chargeMethod(ctx context.Context, r stores.Renter, inv stores.Invoice, now time.Time) error {
+	if s.stripe == nil || r.StripeMethod == "" || r.StripeCustomer == "" || inv.Pending != "" {
 		return nil
 	}
 	if !inv.ChargeTriedAt.IsZero() && now.Sub(inv.ChargeTriedAt) < chargeRetry {
@@ -367,19 +435,28 @@ func (s *Service) chargeCard(ctx context.Context, r stores.Renter, inv stores.In
 		Invoice: inv.Number, IdempotencyKey: inv.Number + "@" + now.UTC().Format(time.RFC3339),
 	})
 	if err != nil {
-		return fmt.Errorf("failed to charge the card for %s: %w", inv.Number, err)
+		return fmt.Errorf("failed to charge the payment method for %s: %w", inv.Number, err)
 	}
-	if intent.Status == "succeeded" {
+	switch intent.Status {
+	case "succeeded":
 		return s.settleStripe(ctx, inv.Number, intent.ID, now)
+	case "processing":
+		// A direct debit is confirmed by the bank days later; the event settles it then.
+		log.Printf("Service: the payment %s for %s is being processed", intent.ID, inv.Number)
+		return s.store.MarkInvoicePending(inv.ID, intent.ID)
 	}
-	log.Printf("Service: the card of %s was not charged for %s: %s %s", r.Handle, inv.Number, intent.Status, intent.LastError.Message)
+	log.Printf("Service: the payment method of %s was not charged for %s: %s %s", r.Handle, inv.Number, intent.Status, intent.LastError.Message)
 	return s.sendChargeFailed(ctx, r, inv)
 }
 
-// sendChargeFailed mails the renter that the stored card did not pay the invoice.
+// sendChargeFailed mails the renter that the stored method did not pay the invoice.
 func (s *Service) sendChargeFailed(ctx context.Context, r stores.Renter, inv stores.Invoice) error {
-	body := fmt.Sprintf("The stored card could not be charged for invoice %s over %s.\n\nPlease pay the invoice at the following address, where another card can be used:\n\n%s\n\nThe invoice is due on %s.\n",
-		inv.Number, money(inv.Total, inv.Currency), s.link("/renter/invoices/"+inv.Number), inv.DueAt.UTC().Format("2 January 2006"))
+	method := "The stored payment method"
+	if r.StripeLabel != "" {
+		method += ", " + r.StripeLabel + ","
+	}
+	body := fmt.Sprintf("%s could not be charged for invoice %s over %s.\n\nPlease pay the invoice at the following address, where another payment method can be used:\n\n%s\n\nThe invoice is due on %s.\n",
+		method, inv.Number, money(inv.Total, inv.Currency), s.link("/renter/invoices/"+inv.Number), inv.DueAt.UTC().Format("2 January 2006"))
 	return s.mailer.Send(ctx, Message{To: r.Email, Subject: "Payment of invoice " + inv.Number, Body: body})
 }
 
@@ -394,13 +471,14 @@ func (s *Service) settleStripe(ctx context.Context, number, intent string, now t
 	} else if err != nil {
 		return err
 	}
-	log.Printf("Service: the invoice %s is paid by card, payment %s", number, intent)
+	log.Printf("Service: the invoice %s is paid online, payment %s", number, intent)
 	return nil
 }
 
-// HandleStripeEvent acts on a webhook event: a completed Checkout pays the
-// invoice and stores the card, a succeeded intent pays, a failed one is told to
-// the renter, and a refund is recorded. Other events are ignored.
+// HandleStripeEvent acts on a webhook event: a completed Checkout stores the
+// method and pays the invoice, or notes the payment under way; a succeeded
+// intent pays, a failed one is told to the renter, and a refund is recorded.
+// Other events are ignored.
 func (s *Service) HandleStripeEvent(ctx context.Context, ev StripeEvent, now time.Time) error {
 	switch ev.Type {
 	case "checkout.session.completed":
@@ -415,13 +493,22 @@ func (s *Service) HandleStripeEvent(ctx context.Context, ev StripeEvent, now tim
 		if err := json.Unmarshal(ev.Object, &session); err != nil {
 			return fmt.Errorf("malformed session: %w", err)
 		}
-		if session.PaymentStatus != "paid" || session.Metadata.Invoice == "" {
+		if session.PaymentIntent == "" || session.Metadata.Invoice == "" {
 			return nil
 		}
-		if err := s.storeCard(ctx, session.Metadata.Invoice, session.Customer, session.PaymentIntent); err != nil {
-			log.Printf("Service: failed to store the card of the payment %s: %v", session.PaymentIntent, err)
+		inv, err := s.store.InvoiceByNumber(session.Metadata.Invoice)
+		if err != nil {
+			return err
 		}
-		return s.settleStripe(ctx, session.Metadata.Invoice, session.PaymentIntent, now)
+		if err := s.storeMethod(ctx, inv, session.Customer, session.PaymentIntent); err != nil {
+			log.Printf("Service: failed to store the payment method of the payment %s: %v", session.PaymentIntent, err)
+		}
+		if session.PaymentStatus == "paid" {
+			return s.settleStripe(ctx, inv.Number, session.PaymentIntent, now)
+		}
+		// A direct debit leaves the session unpaid until the bank confirms it.
+		log.Printf("Service: the payment %s for %s is being processed", session.PaymentIntent, inv.Number)
+		return s.store.MarkInvoicePending(inv.ID, session.PaymentIntent)
 	case "payment_intent.succeeded", "payment_intent.payment_failed":
 		var intent Intent
 		if err := json.Unmarshal(ev.Object, &intent); err != nil {
@@ -442,6 +529,11 @@ func (s *Service) HandleStripeEvent(ctx context.Context, ev StripeEvent, now tim
 			return err
 		}
 		log.Printf("Service: the payment %s for %s failed: %s", intent.ID, inv.Number, intent.LastError.Message)
+		if inv.Pending == intent.ID {
+			if err := s.store.MarkInvoicePending(inv.ID, ""); err != nil {
+				return err
+			}
+		}
 		if inv.Status == stores.InvoiceOpen || inv.Status == stores.InvoiceOverdue {
 			return s.sendChargeFailed(ctx, r, inv)
 		}
@@ -474,12 +566,10 @@ func (s *Service) HandleStripeEvent(ctx context.Context, ev StripeEvent, now tim
 	return nil
 }
 
-// storeCard keeps the customer and the card a Checkout session paid with, for the invoices to come.
-func (s *Service) storeCard(ctx context.Context, number, customer, intentID string) error {
-	inv, err := s.store.InvoiceByNumber(number)
-	if err != nil {
-		return err
-	}
+// storeMethod keeps the customer and the method a Checkout session paid with,
+// for the invoices to come, with the label the renter sees it under. A method
+// whose label cannot be read is kept without one.
+func (s *Service) storeMethod(ctx context.Context, inv stores.Invoice, customer, intentID string) error {
 	r, err := s.store.Renter(inv.Renter)
 	if err != nil {
 		return err
@@ -492,7 +582,12 @@ func (s *Service) storeCard(ctx context.Context, number, customer, intentID stri
 		r.StripeCustomer = customer
 	}
 	if intent.PaymentMethod != "" {
-		r.StripeMethod = intent.PaymentMethod
+		r.StripeMethod, r.StripeLabel = intent.PaymentMethod, ""
+		if m, err := s.stripe.PaymentMethod(ctx, intent.PaymentMethod); err != nil {
+			log.Printf("Service: failed to read the payment method %s: %v", intent.PaymentMethod, err)
+		} else {
+			r.StripeLabel = m.Label
+		}
 	}
 	return s.store.UpdateRenter(r)
 }

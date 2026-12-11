@@ -86,10 +86,10 @@ func (s *Service) billRenter(ctx context.Context, r stores.Renter, now time.Time
 	if r.Status != stores.RenterActive && r.Status != stores.RenterPastDue {
 		return nil
 	}
-	// The stored card is tried for what is open, once a day while the grace runs.
+	// The stored method is tried for what is open, once a day while the grace runs.
 	for _, inv := range invoices {
 		if inv.Status == stores.InvoiceOpen || inv.Status == stores.InvoiceOverdue {
-			if err := s.chargeCard(ctx, r, inv, now); err != nil {
+			if err := s.chargeMethod(ctx, r, inv, now); err != nil {
 				log.Printf("Billing: %v", err)
 			}
 		}
@@ -105,7 +105,7 @@ func (s *Service) billRenter(ctx context.Context, r stores.Renter, now time.Time
 	if err := s.sendInvoice(ctx, r, inv); err != nil {
 		log.Printf("Billing: failed to mail the invoice %s to %s: %v", inv.Number, r.Handle, err)
 	}
-	if err := s.chargeCard(ctx, r, inv, now); err != nil {
+	if err := s.chargeMethod(ctx, r, inv, now); err != nil {
 		log.Printf("Billing: %v", err)
 	}
 	return nil

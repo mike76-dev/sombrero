@@ -293,6 +293,10 @@ $$ LANGUAGE SQL STABLE
 		ALTER TABLE renters ADD COLUMN stripe_payment_method TEXT NOT NULL DEFAULT '';
 		ALTER TABLE invoices ADD COLUMN charge_attempted_at TIMESTAMPTZ
 	`},
+	{name: "name the stored payment method and keep the payment in progress", sql: `
+		ALTER TABLE renters ADD COLUMN stripe_method_label TEXT NOT NULL DEFAULT '';
+		ALTER TABLE invoices ADD COLUMN pending_reference TEXT NOT NULL DEFAULT ''
+	`},
 }
 
 // schemaVersion is the version of the schema that init.sql creates.

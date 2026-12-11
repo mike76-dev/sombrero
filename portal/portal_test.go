@@ -125,7 +125,7 @@ func (f *fakeService) Renter(id int) (stores.Renter, error) {
 
 // The invoices: one of the first renter's, one of somebody else's.
 var invoices = []stores.Invoice{
-	{ID: 1, Number: "2027-00001", Renter: 1, PlanName: "Small", Currency: "EUR", Net: 900, TaxRate: 1900, Tax: 171, Total: 1071, Status: stores.InvoiceOpen},
+	{ID: 1, Number: "2027-00001", Renter: 1, PlanName: "Small", Currency: "EUR", Net: 900, TaxRate: 1900, Tax: 171, Total: 1071, Status: stores.InvoiceOpen, Pending: "pi_debit"},
 	{ID: 2, Number: "2027-00002", Renter: 2, PlanName: "Small", Currency: "EUR", Net: 900, Total: 900, Status: stores.InvoicePaid},
 }
 
@@ -170,7 +170,7 @@ func (f *fakeService) Usage(_ context.Context, r stores.Renter) (service.Usage, 
 
 func (f *fakeService) SiacoinOffered() bool { return true }
 
-func (f *fakeService) CardOffered() bool { return true }
+func (f *fakeService) OnlineOffered() bool { return true }
 
 // StripeCheckout sends an open invoice to a checkout page named after it.
 func (f *fakeService) StripeCheckout(_ context.Context, r stores.Renter, inv stores.Invoice) (string, error) {
@@ -180,8 +180,8 @@ func (f *fakeService) StripeCheckout(_ context.Context, r stores.Renter, inv sto
 	return "https://checkout.example/" + inv.Number, nil
 }
 
-func (f *fakeService) RemoveCard(_ context.Context, r stores.Renter) error {
-	r.StripeMethod = ""
+func (f *fakeService) RemoveMethod(_ context.Context, r stores.Renter) error {
+	r.StripeMethod, r.StripeLabel = "", ""
 	f.renters[r.Email] = r
 	return nil
 }
@@ -490,8 +490,11 @@ func TestLoginAndReset(t *testing.T) {
 
 // TestInvoices verifies that a renter sees their own invoices and documents, and nobody else's.
 func TestInvoices(t *testing.T) {
-	h, _ := newHandler()
+	h, f := newHandler()
 	call(h, http.MethodPost, "/signup", signup, nil)
+	alice := f.renters["alice@example.com"]
+	alice.StripeMethod, alice.StripeLabel = "pm_1", "Visa ending in 4242"
+	f.renters[alice.Email] = alice
 	in := call(h, http.MethodPost, "/login", map[string]string{"email": "alice@example.com", "password": "secret123"}, nil)
 
 	if w := call(h, http.MethodGet, "/invoices", nil, nil); w.Code != http.StatusUnauthorized {
@@ -502,8 +505,8 @@ func TestInvoices(t *testing.T) {
 	if err := json.NewDecoder(w.Body).Decode(&got); err != nil || w.Code != http.StatusOK || len(got) != 1 || got[0].Number != "2027-00001" || got[0].Total != 1071 {
 		t.Fatalf("GET /invoices: want the renter's one invoice, got %d %+v, %v", w.Code, got, err)
 	}
-	if w := call(h, http.MethodGet, "/invoices/2027-00001", nil, in); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"taxRate":1900`) {
-		t.Errorf("GET /invoices/2027-00001: want the invoice, got %d (%s)", w.Code, w.Body.String())
+	if w := call(h, http.MethodGet, "/invoices/2027-00001", nil, in); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"taxRate":1900`) || !strings.Contains(w.Body.String(), `"processing":true`) || strings.Contains(w.Body.String(), "pi_debit") {
+		t.Errorf("GET /invoices/2027-00001: want the invoice with its payment under way, got %d (%s)", w.Code, w.Body.String())
 	}
 	if w := call(h, http.MethodPost, "/invoices/2027-00001/quote", nil, in); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"address":"addr:acme"`) || !strings.Contains(w.Body.String(), `"siacoins":"971 SC"`) || !strings.Contains(w.Body.String(), `"received":100`) {
 		t.Errorf("POST /invoices/2027-00001/quote: want the quote, got %d (%s)", w.Code, w.Body.String())
@@ -514,8 +517,14 @@ func TestInvoices(t *testing.T) {
 	if w := call(h, http.MethodPost, "/invoices/2027-00001/checkout", nil, in); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"url":"https://checkout.example/2027-00001"`) {
 		t.Errorf("POST /invoices/2027-00001/checkout: want the checkout link, got %d (%s)", w.Code, w.Body.String())
 	}
-	if w := call(h, http.MethodDelete, "/card", nil, in); w.Code != http.StatusNoContent {
-		t.Errorf("DELETE /card: want 204, got %d", w.Code)
+	if w := call(h, http.MethodGet, "/me", nil, in); !strings.Contains(w.Body.String(), `"methodStored":true`) || !strings.Contains(w.Body.String(), `"paymentMethod":"Visa ending in 4242"`) {
+		t.Errorf("GET /me: want the stored method named, got %s", w.Body.String())
+	}
+	if w := call(h, http.MethodDelete, "/method", nil, in); w.Code != http.StatusNoContent {
+		t.Errorf("DELETE /method: want 204, got %d", w.Code)
+	}
+	if w := call(h, http.MethodGet, "/me", nil, in); !strings.Contains(w.Body.String(), `"methodStored":false`) || strings.Contains(w.Body.String(), `"paymentMethod"`) {
+		t.Errorf("GET /me after the removal: want no method, got %s", w.Body.String())
 	}
 	if w := call(h, http.MethodGet, "/invoices/2027-00002", nil, in); w.Code != http.StatusNotFound {
 		t.Errorf("another renter's invoice: want 404, got %d", w.Code)

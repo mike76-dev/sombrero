@@ -21,7 +21,7 @@ export interface Settings {
   share: string
   plans: Plan[]
   siacoin: boolean
-  card: boolean
+  online: boolean
 }
 
 export type RenterStatus = 'pending' | 'awaiting_payment' | 'active' | 'past_due' | 'restricted' | 'suspended' | 'closed'
@@ -34,7 +34,8 @@ export interface Account {
   statusSince: string
   plan: string
   nextPlan?: string
-  cardStored: boolean
+  methodStored: boolean
+  paymentMethod?: string
   credit: number
   billingName: string
   billingAddress: string
@@ -189,6 +190,7 @@ export interface Invoice {
   dueAt: string
   paidAt?: string
   received: number
+  processing: boolean
 }
 
 // A SiacoinQuote is the amount to pay for the rest of an invoice: hastings as a
@@ -207,14 +209,14 @@ export function quoteSiacoin(number: string): Promise<SiacoinQuote> {
   return call<SiacoinQuote>('/invoices/' + encodeURIComponent(number) + '/quote', { method: 'POST' })
 }
 
-// checkout is where the renter pays the invoice by card; the browser is sent there.
+// checkout is where the renter pays the invoice online; the browser is sent there.
 export async function checkout(number: string): Promise<string> {
   const res = await call<{ url: string }>('/invoices/' + encodeURIComponent(number) + '/checkout', { method: 'POST' })
   return res.url
 }
 
-export function removeCard(): Promise<void> {
-  return call('/card', { method: 'DELETE' })
+export function removeMethod(): Promise<void> {
+  return call('/method', { method: 'DELETE' })
 }
 
 export function invoices(): Promise<Invoice[]> {

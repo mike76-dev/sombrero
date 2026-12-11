@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Account, Invoice, InvoiceStatus, PortalError, RenterStatus, Settings, Usage, describe, invoice, invoicePDF, invoices, removeCard, usage } from './api'
+import { Account, Invoice, InvoiceStatus, PortalError, RenterStatus, Settings, Usage, describe, invoice, invoicePDF, invoices, removeMethod, usage } from './api'
 import { countryName } from '../countries'
 import { formatBytes, formatDate, formatMoney } from '../format'
 import { href } from './route'
-import { CardPayment } from './CardPayment'
+import { OnlinePayment } from './OnlinePayment'
 import { PlanChange } from './PlanChange'
 import { SiacoinPayment } from './SiacoinPayment'
 import { Workgroups } from './Workgroups'
@@ -55,18 +55,18 @@ export function HomePage({ account, config, onLogout, onExpired, onChange }: { a
   const [list, setList] = useState<Invoice[] | null>(null)
   const [used, setUsed] = useState<Usage | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [cardBusy, setCardBusy] = useState(false)
+  const [methodBusy, setMethodBusy] = useState(false)
 
-  const dropCard = async () => {
-    if (!window.confirm('Remove the stored card? The invoices to come are then paid by hand.')) return
-    setCardBusy(true)
+  const dropMethod = async () => {
+    if (!window.confirm('Remove the stored payment method? The invoices to come are then paid by hand.')) return
+    setMethodBusy(true)
     try {
-      await removeCard()
-      onChange({ ...account, cardStored: false })
+      await removeMethod()
+      onChange({ ...account, methodStored: false, paymentMethod: undefined })
     } catch (e) {
       setError(describe(e))
     } finally {
-      setCardBusy(false)
+      setMethodBusy(false)
     }
   }
 
@@ -108,19 +108,19 @@ export function HomePage({ account, config, onLogout, onExpired, onChange }: { a
             <th>Credit</th>
             <td>{formatMoney(account.credit, config.currency)}</td>
           </tr>
-          {config.card && (
+          {config.online && (
             <tr>
-              <th>Card</th>
+              <th>Payment method</th>
               <td>
-                {account.cardStored ? (
+                {account.methodStored ? (
                   <>
-                    A card is stored and charged for the invoices to come.{' '}
-                    <button className="btn btn-small" onClick={dropCard} disabled={cardBusy}>
-                      Remove the card
+                    {account.paymentMethod ? `${account.paymentMethod} is stored and charged for the invoices to come.` : 'A payment method is stored and charged for the invoices to come.'}{' '}
+                    <button className="btn btn-small" onClick={dropMethod} disabled={methodBusy}>
+                      Remove the payment method
                     </button>
                   </>
                 ) : (
-                  'No card is stored. One is kept with the first payment by card.'
+                  'No payment method is stored. The one used for the first online payment is kept.'
                 )}
               </td>
             </tr>
@@ -279,9 +279,15 @@ export function InvoicePage({ number, account, config, onLogout, onExpired }: { 
               Open the PDF
             </a>
           </div>
-          {open && config.card && <CardPayment invoice={inv} onRefresh={load} />}
-          {open && config.siacoin && <SiacoinPayment invoice={inv} onRefresh={load} />}
-          {open && !config.card && !config.siacoin && <p className="muted">The payment options for this invoice are not available yet.</p>}
+          {open && inv.processing && (
+            <p className="muted">
+              A payment for this invoice is being processed. The invoice is marked paid once the payment service has confirmed it, which can take several days for a
+              direct debit.
+            </p>
+          )}
+          {open && !inv.processing && config.online && <OnlinePayment invoice={inv} onRefresh={load} />}
+          {open && !inv.processing && config.siacoin && <SiacoinPayment invoice={inv} onRefresh={load} />}
+          {open && !config.online && !config.siacoin && <p className="muted">The payment options for this invoice are not available yet.</p>}
         </>
       )}
       <div className="renter-links">

@@ -55,9 +55,9 @@ type Service interface {
 	SiacoinOffered() bool
 	Received(inv stores.Invoice) (int64, error)
 	QuoteSiacoin(ctx context.Context, r stores.Renter, inv stores.Invoice, now time.Time) (service.SiacoinQuote, error)
-	CardOffered() bool
+	OnlineOffered() bool
 	StripeCheckout(ctx context.Context, r stores.Renter, inv stores.Invoice) (string, error)
-	RemoveCard(ctx context.Context, r stores.Renter) error
+	RemoveMethod(ctx context.Context, r stores.Renter) error
 	HandleStripeEvent(ctx context.Context, ev service.StripeEvent, now time.Time) error
 
 	Workgroups(renter int) ([]stores.Workgroup, error)
@@ -80,7 +80,7 @@ type Settings struct {
 	Share        string        `json:"share"`
 	Plans        []stores.Plan `json:"plans"`
 	Siacoin      bool          `json:"siacoin"` // invoices can be paid in Siacoin
-	Card         bool          `json:"card"`    // invoices can be paid by card
+	Online       bool          `json:"online"`  // invoices can be paid online, through Stripe
 }
 
 // WorkgroupInfo is a workgroup of the renter with the names of its members.
@@ -106,7 +106,8 @@ type Account struct {
 	StatusSince    time.Time           `json:"statusSince"`
 	Plan           string              `json:"plan"`
 	NextPlan       string              `json:"nextPlan,omitempty"`
-	CardStored     bool                `json:"cardStored"` // a card is charged for the invoices to come
+	MethodStored   bool                `json:"methodStored"`            // a payment method is charged for the invoices to come
+	PaymentMethod  string              `json:"paymentMethod,omitempty"` // the stored method as the renter knows it
 	Credit         int64               `json:"credit"`
 	BillingName    string              `json:"billingName"`
 	BillingAddress string              `json:"billingAddress"`
@@ -119,7 +120,7 @@ type Account struct {
 func accountOf(r stores.Renter) Account {
 	return Account{
 		Email: r.Email, EmailVerified: !r.EmailVerifiedAt.IsZero(), Handle: r.Handle,
-		Status: r.Status, StatusSince: r.StatusSince, Plan: r.Plan, NextPlan: r.NextPlan, CardStored: r.StripeMethod != "", Credit: r.Credit,
+		Status: r.Status, StatusSince: r.StatusSince, Plan: r.Plan, NextPlan: r.NextPlan, MethodStored: r.StripeMethod != "", PaymentMethod: r.StripeLabel, Credit: r.Credit,
 		BillingName: r.BillingName, BillingAddress: r.BillingAddress, Country: r.Country, TaxID: r.TaxID,
 		TermsVersion: r.TermsVersion, CreatedAt: r.CreatedAt,
 	}
@@ -164,7 +165,7 @@ func New(svc Service, cfg stores.ServiceConfig) *Handler {
 	h.router.GET("/invoices/:number/pdf", h.withSession(h.invoicePDFHandler))
 	h.router.POST("/invoices/:number/quote", h.withSession(h.quoteHandler))
 	h.router.POST("/invoices/:number/checkout", h.withSession(h.checkoutHandler))
-	h.router.DELETE("/card", h.withSession(h.cardHandlerDELETE))
+	h.router.DELETE("/method", h.withSession(h.methodHandlerDELETE))
 	h.router.POST("/stripe/webhook", h.webhookHandler)
 	h.router.GET("/workgroups", h.withSession(h.workgroupsHandler))
 	h.router.POST("/workgroups", h.withSession(h.managing(h.createWorkgroupHandler)))
@@ -310,7 +311,7 @@ func (h *Handler) settingsHandler(w http.ResponseWriter, req *http.Request, _ ht
 	if plans == nil {
 		plans = []stores.Plan{}
 	}
-	writeJSON(w, Settings{Signup: h.cfg.Signup, Currency: h.cfg.Billing.Currency, TermsVersion: h.cfg.TermsVersion, Terms: h.cfg.Terms != "", Share: h.cfg.Share, Plans: plans, Siacoin: h.svc.SiacoinOffered(), Card: h.svc.CardOffered()})
+	writeJSON(w, Settings{Signup: h.cfg.Signup, Currency: h.cfg.Billing.Currency, TermsVersion: h.cfg.TermsVersion, Terms: h.cfg.Terms != "", Share: h.cfg.Share, Plans: plans, Siacoin: h.svc.SiacoinOffered(), Online: h.svc.OnlineOffered()})
 }
 
 // termsHandler serves the terms of service as the operator's HTML file has
@@ -494,7 +495,8 @@ type InvoiceInfo struct {
 	IssuedAt      time.Time            `json:"issuedAt"`
 	DueAt         time.Time            `json:"dueAt"`
 	PaidAt        time.Time            `json:"paidAt,omitzero"`
-	Received      int64                `json:"received"` // paid so far in Siacoin on an invoice still open
+	Received      int64                `json:"received"`   // paid so far in Siacoin on an invoice still open
+	Processing    bool                 `json:"processing"` // an online payment awaits the bank's confirmation
 }
 
 func invoiceInfo(inv stores.Invoice, received int64) InvoiceInfo {
@@ -502,6 +504,7 @@ func invoiceInfo(inv stores.Invoice, received int64) InvoiceInfo {
 		Number: inv.Number, PeriodStart: inv.PeriodStart, PeriodEnd: inv.PeriodEnd, PlanName: inv.PlanName,
 		Currency: inv.Currency, Net: inv.Net, TaxRate: inv.TaxRate, Tax: inv.Tax, CreditApplied: inv.CreditApplied, Total: inv.Total,
 		TaxNote: inv.TaxNote, Status: inv.Status, IssuedAt: inv.IssuedAt, DueAt: inv.DueAt, PaidAt: inv.PaidAt, Received: received,
+		Processing: inv.Pending != "" && (inv.Status == stores.InvoiceOpen || inv.Status == stores.InvoiceOverdue),
 	}
 }
 
@@ -566,7 +569,7 @@ func (h *Handler) quoteHandler(w http.ResponseWriter, req *http.Request, ps http
 	writeJSON(w, QuoteInfo{SiacoinQuote: q, Siacoins: siacoins(q.Hastings)})
 }
 
-// checkoutHandler answers POST /invoices/:number/checkout with where the renter pays by card.
+// checkoutHandler answers POST /invoices/:number/checkout with where the renter pays online.
 func (h *Handler) checkoutHandler(w http.ResponseWriter, req *http.Request, ps httprouter.Params, r stores.Renter) {
 	inv, err := h.svc.InvoiceByNumber(r.ID, ps.ByName("number"))
 	if err != nil {
@@ -583,8 +586,8 @@ func (h *Handler) checkoutHandler(w http.ResponseWriter, req *http.Request, ps h
 	}{link})
 }
 
-func (h *Handler) cardHandlerDELETE(w http.ResponseWriter, req *http.Request, _ httprouter.Params, r stores.Renter) {
-	if err := h.svc.RemoveCard(req.Context(), r); err != nil {
+func (h *Handler) methodHandlerDELETE(w http.ResponseWriter, req *http.Request, _ httprouter.Params, r stores.Renter) {
+	if err := h.svc.RemoveMethod(req.Context(), r); err != nil {
 		h.writeServiceError(w, err)
 		return
 	}
@@ -596,8 +599,8 @@ const maxEvent = 256 << 10
 
 // webhookHandler takes the events Stripe posts, after checking their signature.
 func (h *Handler) webhookHandler(w http.ResponseWriter, req *http.Request, _ httprouter.Params) {
-	if !h.svc.CardOffered() {
-		writeError(w, "card payments are not offered", http.StatusNotFound)
+	if !h.svc.OnlineOffered() {
+		writeError(w, "online payments are not offered", http.StatusNotFound)
 		return
 	}
 	payload, err := io.ReadAll(http.MaxBytesReader(w, req.Body, maxEvent))
@@ -759,11 +762,11 @@ func (h *Handler) writeServiceError(w http.ResponseWriter, err error) {
 		errors.Is(err, service.ErrPlanTooSmall), errors.Is(err, service.ErrPlanChangeFixed),
 		errors.Is(err, stores.ErrWorkgroupExists), errors.Is(err, stores.ErrAccountExists):
 		writeError(w, err.Error(), http.StatusConflict)
-	case errors.Is(err, service.ErrSiacoinOff), errors.Is(err, service.ErrCardOff):
+	case errors.Is(err, service.ErrSiacoinOff), errors.Is(err, service.ErrOnlineOff):
 		writeError(w, err.Error(), http.StatusConflict)
 	case errors.Is(err, service.ErrStripe):
 		log.Printf("renter area: %v", err)
-		writeError(w, "the card service did not answer; please try again later", http.StatusBadGateway)
+		writeError(w, "the payment service did not answer; please try again later", http.StatusBadGateway)
 	case errors.Is(err, service.ErrRateStale):
 		writeError(w, err.Error(), http.StatusServiceUnavailable)
 	case errors.Is(err, service.ErrIndexd), errors.Is(err, service.ErrShareUnavailable), errors.Is(err, service.ErrWalletd):
