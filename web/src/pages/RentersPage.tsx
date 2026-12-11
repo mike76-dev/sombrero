@@ -29,6 +29,7 @@ import {
   formatBytes,
   useApiAction,
   useApiData,
+  useReloadOnFocus,
 } from '../components/common'
 import { formatDate, formatMoney, parseMoney } from '../format'
 import { countries } from '../countries'
@@ -234,6 +235,7 @@ function RenterDetails({
   onChanged: () => void
 }) {
   const { data: renter, error, reload } = useApiData(() => getRenter(id), [id])
+  useReloadOnFocus(reload)
   const details = useApiAction()
   const status = useApiAction()
   const workgroup = useApiAction()
@@ -655,6 +657,7 @@ export function RentersPage() {
   const { data: settings } = useApiData(() => getSettings())
   const { data: plans } = useApiData(() => listPlans())
   const { data, error, busy, reload } = useApiData(() => listRenters())
+  useReloadOnFocus(reload)
   const create = useApiAction()
   const [draft, setDraft] = useState<RenterRequest>(emptyRequest)
   const currency = settings?.service?.currency || ''
