@@ -530,7 +530,16 @@ func TestReadConfigServiceSection(t *testing.T) {
 		t.Errorf("want the signup and the mail settings read, got %+v, %v", cfg.Service, err)
 	}
 
+	if err := os.WriteFile(filepath.Join(dir, "terms.html"), []byte("<p>Terms</p>"), 0600); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+	write("api:\n  password: hunter2\n" + service + "  terms: terms.html\n")
+	if cfg, err := ReadConfig(dir); err != nil || cfg.Service.Terms != filepath.Join(dir, "terms.html") {
+		t.Errorf("want the terms file resolved against the directory, got %q, %v", cfg.Service.Terms, err)
+	}
+
 	for name, body := range map[string]string{
+		"a missing terms file":        "api:\n  password: hunter2\n" + service + "  terms: missing.html\n",
 		"the Lite mode":               "mode: lite\napi:\n  password: hunter2\n" + service,
 		"no share":                    "api:\n  password: hunter2\nservice:\n  enabled: true\n" + indexd + "  billing:\n    currency: EUR\n" + tax,
 		"no currency":                 "api:\n  password: hunter2\nservice:\n  enabled: true\n  share: shared\n" + indexd + "  billing:\n" + tax,

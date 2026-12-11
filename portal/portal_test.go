@@ -7,6 +7,8 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
@@ -344,7 +346,7 @@ func TestSettings(t *testing.T) {
 	if err := json.NewDecoder(w.Body).Decode(&got); err != nil || w.Code != http.StatusOK {
 		t.Fatalf("GET /settings: %d, %v", w.Code, err)
 	}
-	if !got.Signup || got.Currency != "EUR" || got.TermsVersion != "2027-01" || len(got.Plans) != 1 || got.Plans[0].Key != "small" {
+	if !got.Signup || got.Currency != "EUR" || got.TermsVersion != "2027-01" || got.Terms || len(got.Plans) != 1 || got.Plans[0].Key != "small" {
 		t.Errorf("want the settings with the plan, got %+v", got)
 	}
 	if w := call(h, http.MethodGet, "/tax?country=DE", nil, nil); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"rate":1900`) {
@@ -352,6 +354,29 @@ func TestSettings(t *testing.T) {
 	}
 	if w := call(h, http.MethodGet, "/tax?country=US&taxID=1", nil, nil); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"note":"Outside the area."`) {
 		t.Errorf("GET /tax for US: want the note, got %d (%s)", w.Code, w.Body.String())
+	}
+}
+
+// TestTerms verifies that the terms are served from the operator's file, and
+// reported as missing without one.
+func TestTerms(t *testing.T) {
+	h, _ := newHandler()
+	if w := call(h, http.MethodGet, "/terms", nil, nil); w.Code != http.StatusNotFound {
+		t.Errorf("GET /terms without a file: want 404, got %d", w.Code)
+	}
+
+	path := filepath.Join(t.TempDir(), "terms.html")
+	if err := os.WriteFile(path, []byte("<h3>Scope</h3>"), 0600); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+	h.cfg.Terms = path
+	w := call(h, http.MethodGet, "/terms", nil, nil)
+	if w.Code != http.StatusOK || w.Body.String() != "<h3>Scope</h3>" || !strings.HasPrefix(w.Header().Get("Content-Type"), "text/html") {
+		t.Errorf("GET /terms: want the file as HTML, got %d %q (%s)", w.Code, w.Body.String(), w.Header().Get("Content-Type"))
+	}
+	w = call(h, http.MethodGet, "/settings", nil, nil)
+	if !strings.Contains(w.Body.String(), `"terms":true`) {
+		t.Errorf("want the settings to say the terms are published, got %s", w.Body.String())
 	}
 }
 

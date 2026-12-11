@@ -17,6 +17,7 @@ export interface Settings {
   signup: boolean
   currency: string
   termsVersion?: string
+  terms: boolean
   share: string
   plans: Plan[]
   siacoin: boolean
@@ -93,6 +94,18 @@ async function call<T = void>(path: string, opts: { method?: string; body?: unkn
 
 export function settings(): Promise<Settings> {
   return call<Settings>('/settings')
+}
+
+// terms fetches the terms of service as the HTML the operator published.
+export async function terms(): Promise<string> {
+  let res: Response
+  try {
+    res = await fetch(base + '/terms')
+  } catch {
+    throw new PortalError('The server cannot be reached.', 0)
+  }
+  if (!res.ok) throw new PortalError(res.status === 404 ? 'The terms of service are not published yet.' : res.statusText, res.status)
+  return res.text()
 }
 
 // TaxInfo is the tax on the prices for a country: the rate in hundredths of a

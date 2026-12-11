@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useState } from 'react'
-import { Account, PortalError, describe, login, requestReset, resend, setPassword, verify } from './api'
+import { Account, PortalError, describe, login, requestReset, resend, setPassword, terms, verify } from './api'
 import { href, navigate } from './route'
 
 export function LoginPage({ notice, signup, onLogin }: { notice?: string; signup: boolean; onLogin: (account: Account) => void }) {
@@ -137,12 +137,21 @@ export function ResetPage() {
   )
 }
 
-// TermsPage stands in for the terms of service until they are written.
+// TermsPage shows the terms of service the operator published, as their HTML.
 export function TermsPage({ version }: { version?: string }) {
+  const [html, setHtml] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    terms()
+      .then(setHtml)
+      .catch((e) => setError(describe(e)))
+  }, [])
+
   return (
     <div className="renter-form">
       <h2 className="card-title">Terms of service{version ? ` (version ${version})` : ''}</h2>
-      <p>The terms of service are not published yet. This page will contain them.</p>
+      {error ? <p className="muted">{error}</p> : html === null ? <p className="muted">Loading…</p> : <div className="renter-terms" dangerouslySetInnerHTML={{ __html: html }} />}
       <div className="renter-links">
         <a {...href({ page: 'home' })}>Renter area</a>
       </div>

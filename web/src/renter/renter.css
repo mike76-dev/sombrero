@@ -48,6 +48,38 @@
   font-size: 14px;
 }
 
+.renter-form .checkbox {
+  align-items: flex-start;
+}
+
+.renter-form .checkbox input {
+  flex: none;
+  margin-top: 3px;
+}
+
+.renter-terms {
+  line-height: 1.5;
+}
+
+.renter-terms h3 {
+  margin: 20px 0 6px;
+  font-size: 16px;
+}
+
+.renter-terms h3:first-child {
+  margin-top: 0;
+}
+
+.renter-terms p,
+.renter-terms ul,
+.renter-terms ol {
+  margin: 0 0 10px;
+}
+
+.renter-terms li {
+  margin-bottom: 4px;
+}
+
 @media (max-width: 720px) {
   .renter-form .btn-primary {
     align-self: stretch;

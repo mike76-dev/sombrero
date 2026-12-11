@@ -13,6 +13,7 @@ import (
 	"log"
 	"math/big"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -75,6 +76,7 @@ type Settings struct {
 	Signup       bool          `json:"signup"`
 	Currency     string        `json:"currency"`
 	TermsVersion string        `json:"termsVersion,omitempty"`
+	Terms        bool          `json:"terms"` // the terms of service are published
 	Share        string        `json:"share"`
 	Plans        []stores.Plan `json:"plans"`
 	Siacoin      bool          `json:"siacoin"` // invoices can be paid in Siacoin
@@ -145,6 +147,7 @@ type Handler struct {
 func New(svc Service, cfg stores.ServiceConfig) *Handler {
 	h := &Handler{router: httprouter.New(), svc: svc, cfg: cfg, sessions: map[string]session{}, now: time.Now}
 	h.router.GET("/settings", h.settingsHandler)
+	h.router.GET("/terms", h.termsHandler)
 	h.router.GET("/tax", h.taxHandler)
 	h.router.POST("/signup", h.signupHandler)
 	h.router.POST("/verify", h.verifyHandler)
@@ -307,7 +310,24 @@ func (h *Handler) settingsHandler(w http.ResponseWriter, req *http.Request, _ ht
 	if plans == nil {
 		plans = []stores.Plan{}
 	}
-	writeJSON(w, Settings{Signup: h.cfg.Signup, Currency: h.cfg.Billing.Currency, TermsVersion: h.cfg.TermsVersion, Share: h.cfg.Share, Plans: plans, Siacoin: h.svc.SiacoinOffered(), Card: h.svc.CardOffered()})
+	writeJSON(w, Settings{Signup: h.cfg.Signup, Currency: h.cfg.Billing.Currency, TermsVersion: h.cfg.TermsVersion, Terms: h.cfg.Terms != "", Share: h.cfg.Share, Plans: plans, Siacoin: h.svc.SiacoinOffered(), Card: h.svc.CardOffered()})
+}
+
+// termsHandler serves the terms of service as the operator's HTML file has
+// them, read afresh so that an edit shows without a restart.
+func (h *Handler) termsHandler(w http.ResponseWriter, req *http.Request, _ httprouter.Params) {
+	if h.cfg.Terms == "" {
+		writeError(w, "the terms of service are not published", http.StatusNotFound)
+		return
+	}
+	body, err := os.ReadFile(h.cfg.Terms)
+	if err != nil {
+		log.Printf("renter area: failed to read the terms: %v", err)
+		writeError(w, "the terms of service could not be read", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Write(body)
 }
 
 // TaxInfo is what the signup shows a visitor about the tax on the prices: the

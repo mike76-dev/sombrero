@@ -16,6 +16,7 @@ export function SignupPage({ config }: { config: Settings }) {
   const [country, setCountry] = useState('')
   const [taxID, setTaxID] = useState('')
   const [accepted, setAccepted] = useState(false)
+  const [startNow, setStartNow] = useState(false)
   const [busy, setBusy] = useState(false)
   const [done, setDone] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -182,6 +183,14 @@ export function SignupPage({ config }: { config: Settings }) {
             terms of service
           </a>
           {config.termsVersion ? ` (version ${config.termsVersion})` : ''}.
+        </span>
+      </label>
+
+      <label className="checkbox">
+        <input type="checkbox" checked={startNow} onChange={(e) => setStartNow(e.target.checked)} required />
+        <span>
+          I request that the service begins as soon as the first invoice is paid, before the withdrawal period ends. I am aware that, if I withdraw,
+          I pay for the days the service was provided.
         </span>
       </label>
 

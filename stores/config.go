@@ -448,6 +448,10 @@ type ServiceConfig struct {
 	Share        string `yaml:"share"`
 	TermsVersion string `yaml:"termsVersion,omitempty"`
 
+	// Terms is the HTML file the renter area shows as the terms of service,
+	// relative to the configuration directory unless absolute.
+	Terms string `yaml:"terms,omitempty"`
+
 	// Signup opens the renter area to new renters; it needs the PublicURL for the links in the mails.
 	Signup bool `yaml:"signup,omitempty"`
 
@@ -678,6 +682,9 @@ func ReadConfig(dir string) (cfg Config, err error) {
 	if cfg.API.Address == "" {
 		cfg.API.Address = defaultAPIAddress
 	}
+	if t := cfg.Service.Terms; t != "" && !filepath.IsAbs(t) {
+		cfg.Service.Terms = filepath.Join(dir, t)
+	}
 
 	// Below zero reports every slab there is, above one reports none.
 	if t := cfg.Indexd.FragmentationThreshold; t < 0 || t > 1 {
@@ -733,6 +740,8 @@ func ReadConfig(dir string) (cfg Config, err error) {
 			err = fmt.Errorf("the mail settings need a from address")
 		case cfg.Service.Mail.Port < 0 || cfg.Service.Mail.Port > 65535:
 			err = fmt.Errorf("the mail port must be between 1 and 65535, got %d", cfg.Service.Mail.Port)
+		case cfg.Service.Terms != "" && !readable(cfg.Service.Terms):
+			err = fmt.Errorf("the terms file %s cannot be read", cfg.Service.Terms)
 		default:
 			err = cfg.Service.Billing.Tax.check()
 		}
@@ -753,6 +762,16 @@ func ReadConfig(dir string) (cfg Config, err error) {
 	}
 
 	return
+}
+
+// readable reports whether the file can be opened for reading.
+func readable(path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	f.Close()
+	return true
 }
 
 // check refuses a tax rule that cannot say what to charge.
