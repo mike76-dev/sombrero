@@ -14,16 +14,8 @@ const keepPlaceholder = {
   },
 }
 
-// The UI is three pages: the root, the administration under /admin and the
-// renter area under /renter, each of which the server serves as a single-page
-// app of its own.
-//
-// During development, requests to /api, /files and /renter/api are proxied to
-// the Sombrero server (which does not send CORS headers). The paths are passed
-// through as they are: the server serves the API under /api and the file API
-// under /files and strips the prefixes itself, so development and the embedded
-// build see the same URLs. Set SOMBRERO_API_URL to point the proxy at a
-// non-default address.
+// The UI is three single-page apps, the root, /admin and /renter, each served by the server;
+// in development the API paths are proxied unchanged to it, at SOMBRERO_API_URL where set.
 export default defineConfig({
   plugins: [react(), keepPlaceholder],
   build: {

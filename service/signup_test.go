@@ -163,10 +163,8 @@ func TestSignup(t *testing.T) {
 	}
 }
 
-// TestProvisionOnPayment verifies that paying the first invoice gives the renter
-// their connect key and an empty first workgroup and makes them active, that a
-// provisioning the indexer refuses leaves them awaiting payment to be retried,
-// and that a later payment provisions nothing anew.
+// TestProvisionOnPayment verifies that the first payment provisions the renter and activates them,
+// that a refused provisioning leaves them awaiting payment, and that a later payment provisions nothing anew.
 func TestProvisionOnPayment(t *testing.T) {
 	s, db, admin, conn, _ := newService(t)
 	s.cfg.Signup = true

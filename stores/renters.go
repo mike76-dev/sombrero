@@ -297,19 +297,18 @@ func (db *Database) Renters() (renters []Renter, err error) {
 	return
 }
 
-// UpdateRenter replaces the e-mail, plan, connect key, billing details, Stripe customer,
-// terms and notes; the status, credit, password and deposit address have their own methods.
+// UpdateRenter replaces the e-mail, plan, connect key, billing details, terms and
+// notes; the status, credit, password, deposit address and Stripe fields have their own methods.
 func (db *Database) UpdateRenter(r Renter) error {
 	return db.txn(func(ctx context.Context, tx pgx.Tx) error {
 		const query = `
 			UPDATE renters SET
 				email = $2, plan = $3, connect_key = $4, billing_name = $5, billing_address = $6, country = $7,
-				tax_id = $8, stripe_customer = $9, terms_version = $10, terms_accepted_at = $11, notes = $12, next_plan = $13,
-				stripe_payment_method = $14, stripe_method_label = $15
+				tax_id = $8, terms_version = $9, terms_accepted_at = $10, notes = $11, next_plan = $12
 			WHERE id = $1
 		`
 		tag, err := tx.Exec(ctx, query, r.ID, NormalizeEmail(r.Email), r.Plan, r.ConnectKey, r.BillingName, r.BillingAddress, strings.ToUpper(r.Country),
-			r.TaxID, r.StripeCustomer, r.TermsVersion, nullTime(r.TermsAcceptedAt), r.Notes, r.NextPlan, r.StripeMethod, r.StripeLabel)
+			r.TaxID, r.TermsVersion, nullTime(r.TermsAcceptedAt), r.Notes, r.NextPlan)
 		if isUniqueViolation(err) {
 			return ErrRenterExists
 		} else if err != nil {
@@ -350,6 +349,22 @@ func (db *Database) RenterMemberCount(id int) (n int, err error) {
 		return nil
 	})
 	return
+}
+
+// SetRenterStripe records the renter's customer at Stripe and the stored payment method with
+// its label, apart from the rest so that no other update overwrites them from a stale copy.
+func (db *Database) SetRenterStripe(id int, customer, method, label string) error {
+	return db.txn(func(ctx context.Context, tx pgx.Tx) error {
+		const query = "UPDATE renters SET stripe_customer = $2, stripe_payment_method = $3, stripe_method_label = $4 WHERE id = $1"
+		tag, err := tx.Exec(ctx, query, id, customer, method, label)
+		if err != nil {
+			return fmt.Errorf("failed to set the renter's Stripe details: %w", err)
+		}
+		if tag.RowsAffected() == 0 {
+			return ErrNotFound
+		}
+		return nil
+	})
 }
 
 // HoldRenter marks the renter's status as the operator's choice, or releases
@@ -615,9 +630,8 @@ func (db *Database) ConsumeRenterToken(token string, purpose TokenPurpose) (r Re
 	return
 }
 
-// DropUnverifiedRenters deletes the pending renters whose verification token has
-// lapsed without a live one replacing it, so that the address is free again; run
-// before the tokens are expired, since the lapsed token is the mark of a signup.
+// DropUnverifiedRenters deletes the pending renters whose verification token lapsed with no live
+// one replacing it, freeing the address; run before the tokens expire, since the lapsed token marks a signup.
 func (db *Database) DropUnverifiedRenters() (dropped int, err error) {
 	err = db.txn(func(ctx context.Context, tx pgx.Tx) error {
 		const query = `

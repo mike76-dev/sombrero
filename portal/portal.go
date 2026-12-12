@@ -1,6 +1,5 @@
-// Package portal serves the renter area of the hosted service: where a renter
-// signs up, logs in and manages their subscription. It is mounted below a
-// prefix of the server's choosing and sees the paths with the prefix taken off.
+// Package portal serves the renter area of the hosted service, where a renter signs up,
+// logs in and manages their subscription, mounted below a prefix the server takes off.
 package portal
 
 import (
@@ -459,17 +458,15 @@ func (h *Handler) passwordHandler(w http.ResponseWriter, req *http.Request, _ ht
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// Mails sent at a visitor's request are rationed by the address of origin, so
-// that nobody floods an inbox or the mail server through the signup, the
-// resend or the reset.
+// Mails sent at a visitor's request are rationed by the address of origin, so that
+// nobody floods an inbox or the mail server through the signup, the resend or the reset.
 const (
 	mailLimit  = 5
 	mailWindow = 15 * time.Minute
 )
 
-// rationMail refuses a request for a mail once its address of origin has had
-// its share, and reports whether the request may go on; a mail that goes out
-// is then counted with noteMail.
+// rationMail refuses a request for a mail once its address of origin has had its
+// share, and reports whether the request may go on; noteMail counts a mail that went out.
 func (h *Handler) rationMail(w http.ResponseWriter, req *http.Request) bool {
 	host := api.RemoteHost(req)
 	now := h.now()

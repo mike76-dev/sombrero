@@ -1,8 +1,7 @@
 import { useEffect, useState } from 'react'
 
-// A place in the renter area is a path below /renter: the area itself, the
-// signup, the verification and the reset with their tokens, and an invoice by
-// its number. Anything else is the area.
+// A place in the renter area is a path below /renter: the area itself, the signup, the verification
+// and the reset with their tokens, and an invoice by its number; anything else is the area.
 export type Route =
   | { page: 'home' }
   | { page: 'signup' }

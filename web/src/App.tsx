@@ -16,9 +16,8 @@ import { useApiData } from './components/common'
 import { Icon, IconName } from './icons'
 import { ThemeButton, useTheme } from './theme'
 
-// The pages marked service are only listed on a server that runs the hosted
-// service, and the one marked selfHosted only on a server that does not: the
-// service makes what the wizard walks through. Each still opens from a link.
+// The pages marked service are listed only on a server running the hosted service, the one marked
+// selfHosted only on one that does not, since the service makes what the wizard walks through.
 const pages = {
   wizard: { label: 'Setup wizard', icon: 'wand', component: WizardPage, selfHosted: true },
   workgroups: { label: 'Workgroups', icon: 'users', component: WorkgroupsPage },
@@ -45,7 +44,7 @@ export default function App() {
   const [theme, toggleTheme] = useTheme()
   const [page, setPage] = useState<PageKey>(pageFromHash)
   const Page = pages[page].component
-  const { data: settings } = useApiData(() => getSettings())
+  const { data: settings, reload: reloadSettings } = useApiData(() => getSettings())
   const service = Boolean(settings?.service)
   const listed = (Object.keys(pages) as PageKey[]).filter((key) => {
     if (page === key) return true
@@ -55,10 +54,12 @@ export default function App() {
 
   useEffect(() => {
     window.location.hash = page
+    // The password entered on the Settings page may open the service pages; a page change asks again.
+    reloadSettings()
     const onHashChange = () => setPage(pageFromHash())
     window.addEventListener('hashchange', onHashChange)
     return () => window.removeEventListener('hashchange', onHashChange)
-  }, [page])
+  }, [page, reloadSettings])
 
   // On a phone the pages are a menu behind a button in the header, closed by
   // a choice, a tap outside or Escape.

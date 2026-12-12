@@ -123,9 +123,8 @@ func (s *Service) billRenter(ctx context.Context, r stores.Renter, now time.Time
 	return nil
 }
 
-// movePlan carries out the renter's pending move down once the period invoiced
-// at the lower plan has begun. A move the renter has outgrown by the operator's
-// hand is dropped, with the invoice standing as issued.
+// movePlan carries out the renter's pending move down once the period invoiced at the
+// lower plan has begun; a move the renter has outgrown is dropped, the invoice standing.
 func (s *Service) movePlan(ctx context.Context, r stores.Renter, invoices []stores.Invoice, now time.Time) (stores.Renter, error) {
 	start, issued := planStart(invoices, r.NextPlan, r.Plan)
 	if !issued || now.Before(start) {
@@ -211,9 +210,8 @@ func (s *Service) reconcile(ctx context.Context, r stores.Renter, invoices []sto
 	return s.setStatus(ctx, r, want)
 }
 
-// activate provisions a renter whose first invoice is paid and makes them active.
-// A provisioning that fails leaves them awaiting payment, with the payment kept,
-// and is tried again on the next run.
+// activate provisions a renter whose first invoice is paid and makes them active; a
+// provisioning that fails leaves them awaiting payment, to be tried again on the next run.
 func (s *Service) activate(ctx context.Context, r stores.Renter, invoices []stores.Invoice) (stores.Renter, error) {
 	paid := false
 	for _, inv := range invoices {
@@ -362,9 +360,8 @@ func (s *Service) PayInvoice(ctx context.Context, id int, via stores.PaymentMeth
 	return inv, s.reconcileRenter(ctx, inv.Renter, now)
 }
 
-// VoidInvoice cancels the invoice, which gives the renter back the credit it
-// took and what was paid towards it in Siacoin, and moves the renter as the
-// rest of their invoices call for.
+// VoidInvoice cancels the invoice, giving the renter back the credit it took and what was
+// paid towards it in Siacoin, and moves the renter as the rest of their invoices call for.
 func (s *Service) VoidInvoice(ctx context.Context, id int, now time.Time) error {
 	if err := s.notPending(id); err != nil {
 		return err

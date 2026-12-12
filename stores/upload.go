@@ -1126,9 +1126,8 @@ func (db *Database) ParkedBytes(share string, workgroup int) (bytes uint64, err 
 	return
 }
 
-// BufferUsage returns how much data all shares keep buffered on its way up, the
-// parked pieces left out since nothing drains them, and how much disk the
-// buffers table takes, which also counts dead rows not yet vacuumed.
+// BufferUsage returns how much data all shares keep buffered on its way up, parked pieces left out
+// since nothing drains them, and the disk the buffers table takes, dead rows not yet vacuumed included.
 func (db *Database) BufferUsage() (buffered, onDisk uint64, err error) {
 	err = db.txn(func(ctx context.Context, tx pgx.Tx) error {
 		const query = `

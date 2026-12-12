@@ -222,6 +222,8 @@ func (f *fakeService) CreateWorkgroup(_ context.Context, r stores.Renter, suffix
 	return wg, nil
 }
 
+func (f *fakeService) Received(stores.Invoice) (int64, error) { return 0, nil }
+
 func (f *fakeService) AddMember(r stores.Renter, _ stores.Workgroup, _, _ string) error {
 	if f.fail != nil {
 		return f.fail

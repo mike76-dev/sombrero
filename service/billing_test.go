@@ -60,6 +60,21 @@ func TestTaxRule(t *testing.T) {
 }
 
 // at is a moment in the tests' calendar.
+// TestBusinessTaxID verifies which tax IDs earn the zero rate of the business area.
+func TestBusinessTaxID(t *testing.T) {
+	for _, c := range []struct {
+		country, id string
+		want        bool
+	}{
+		{"AT", "ATU12345678", true}, {"AT", "at u123 456-78", true}, {"GR", "EL123456789", true},
+		{"AT", "DE123456789", false}, {"AT", "x", false}, {"AT", "", false}, {"AT", "AT1", false},
+	} {
+		if got := businessTaxID(c.country, c.id); got != c.want {
+			t.Errorf("businessTaxID(%q, %q): want %v, got %v", c.country, c.id, c.want, got)
+		}
+	}
+}
+
 // TestCell verifies that a value a spreadsheet would run as a formula is quoted.
 func TestCell(t *testing.T) {
 	for in, want := range map[string]string{"acme": "acme", "=1+1": "'=1+1", "+49": "'+49", "-x": "'-x", "@a": "'@a", "": ""} {

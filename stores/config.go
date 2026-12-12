@@ -462,30 +462,26 @@ type ServiceConfig struct {
 	Stripe      StripeConfig      `yaml:"stripe"`
 }
 
-// StripeConfig is the account card payments go through: the restricted key the
-// service calls with, and the secret the webhooks are signed with. With no key,
-// cards are not offered.
+// StripeConfig is the account online payments go through: the key the service
+// calls with and the secret the webhooks are signed with; no key, no online payments.
 type StripeConfig struct {
 	SecretKey     string `yaml:"secretKey,omitempty"`
 	WebhookSecret string `yaml:"webhookSecret,omitempty"`
 }
 
-// Enabled says whether card payments are offered.
+// Enabled says whether online payments are offered.
 func (s StripeConfig) Enabled() bool { return s.SecretKey != "" }
 
-// WalletConfig is how Siacoin payments are received: the walletd to watch with,
-// the watch-only wallet there that the deposit addresses are registered with, and
-// the seed they derive from, which the service never spends from. With no
-// address, Siacoin is not offered.
+// WalletConfig is how Siacoin payments are received: the walletd to watch with, its watch-only
+// wallet the deposit addresses go into, and the seed they derive from; no address, no Siacoin.
 type WalletConfig struct {
 	Address  string `yaml:"address,omitempty"`
 	Password string `yaml:"password,omitempty"`
 	WalletID string `yaml:"walletID,omitempty"`
 	Seed     string `yaml:"seed,omitempty"`
 
-	// A payment unlocks the service at UnlockConfirmations and is final at
-	// FinalConfirmations. A quote holds for QuoteWindow at a rate no older than
-	// RateStaleAfter, and a payment within Tolerance percent of it settles the invoice.
+	// A payment unlocks the service at UnlockConfirmations and is final at FinalConfirmations; a
+	// quote holds for QuoteWindow at a rate no older than RateStaleAfter, settled within Tolerance percent.
 	UnlockConfirmations uint64  `yaml:"unlockConfirmations,omitempty"`
 	FinalConfirmations  uint64  `yaml:"finalConfirmations,omitempty"`
 	RateStaleAfter      Period  `yaml:"rateStaleAfter,omitempty"`
@@ -538,7 +534,7 @@ func (w WalletConfig) check() error {
 		return errors.New("the wallet needs the recovery phrase of the receiving wallet as seed")
 	case w.Tolerance < 0 || w.Tolerance >= 100:
 		return fmt.Errorf("the wallet's tolerance is a percentage, got %v", w.Tolerance)
-	case w.FinalConfirmations != 0 && w.UnlockConfirmations > w.FinalConfirmations:
+	case func() bool { unlock, final := w.Confirmations(); return unlock > final }():
 		return errors.New("the wallet's unlockConfirmations cannot exceed its finalConfirmations")
 	}
 	return nil
@@ -599,9 +595,8 @@ type TaxConfig struct {
 	Exempt     bool   `yaml:"exempt,omitempty"`
 	ExemptNote string `yaml:"exemptNote,omitempty"`
 
-	// Home is the operator's country; Rates are percentages by country. A country
-	// without one is charged OtherRate with OtherNote, or the home rate where
-	// OtherRate is not set.
+	// Home is the operator's country; Rates are percentages by country. A country without
+	// one is charged OtherRate with OtherNote, or the home rate where OtherRate is not set.
 	Home      string             `yaml:"home,omitempty"`
 	Rates     map[string]float64 `yaml:"rates,omitempty"`
 	OtherRate *float64           `yaml:"otherRate,omitempty"`
@@ -738,6 +733,8 @@ func ReadConfig(dir string) (cfg Config, err error) {
 			err = fmt.Errorf("the signup needs the service's publicURL for the links in the mails")
 		case cfg.Service.Mail.Host != "" && cfg.Service.Mail.From == "":
 			err = fmt.Errorf("the mail settings need a from address")
+		case cfg.Service.Mail.Host != "" && cfg.Service.PublicURL == "":
+			err = fmt.Errorf("the mail settings need the service's publicURL for the links in the mails")
 		case cfg.Service.Mail.Port < 0 || cfg.Service.Mail.Port > 65535:
 			err = fmt.Errorf("the mail port must be between 1 and 65535, got %d", cfg.Service.Mail.Port)
 		case cfg.Service.Terms != "" && !readable(cfg.Service.Terms):

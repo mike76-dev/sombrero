@@ -46,9 +46,8 @@ type output struct {
 	Value   types.Currency
 }
 
-// watch records the outputs on deposit addresses walletd reports, pending,
-// seen or final by their confirmations, and forgets the pending ones it no
-// longer reports. Confirmed events are read newest first, down to one recorded final.
+// watch records the outputs on deposit addresses walletd reports, pending, seen or final by their
+// confirmations, and forgets the pending ones gone; confirmed events are read newest first, down to one final.
 func (s *Service) watch(ctx context.Context, now time.Time) error {
 	deposits, err := s.store.DepositAddresses()
 	if err != nil || len(deposits) == 0 {
@@ -178,9 +177,8 @@ func (s *Service) recordOutput(ctx context.Context, ev wallet.Event, o output, r
 	return false, s.store.SaveOutput(e)
 }
 
-// settle matches a confirmed output to the renter's invoice a live quote names,
-// or else to their oldest open invoice, paying it where the output covers it, with
-// the surplus as credit; with no open invoice the whole value is credit.
+// settle matches a confirmed output to the invoice a live quote names, or else the oldest open
+// one, paying it where the output covers it, the surplus as credit; with no open invoice all is credit.
 func (s *Service) settle(ctx context.Context, e *stores.LedgerEntry, now time.Time) error {
 	invoices, err := s.store.Invoices(e.Renter)
 	if err != nil {

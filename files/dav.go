@@ -3,6 +3,7 @@ package files
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log"
@@ -96,8 +97,9 @@ func (d *davStatus) WriteHeader(code int) {
 	if code == http.StatusMethodNotAllowed || code == http.StatusForbidden {
 		if f := refusedStore(d.outcome.err); f != nil {
 			d.rewrote = true
+			d.ResponseWriter.Header().Set("Content-Type", "application/json; charset=utf-8")
 			d.ResponseWriter.WriteHeader(f.code)
-			d.ResponseWriter.Write([]byte(f.message))
+			json.NewEncoder(d.ResponseWriter).Encode(f.message)
 			return
 		}
 	}

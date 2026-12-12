@@ -33,8 +33,11 @@ export function formatMoney(amount: number, currency: string): string {
 // parseMoney reads an amount typed in currency units into the smallest unit,
 // or returns null for something that is not a number.
 export function parseMoney(text: string, currency: string): number | null {
-  const value = Number(text.replace(',', '.'))
-  if (text.trim() === '' || !isFinite(value) || value < 0) return null
+  const trimmed = text.trim()
+  // Either mark may separate the decimals, but only one, and never a grouping of thousands.
+  if ((trimmed.match(/[.,]/g) ?? []).length > 1 || /[.,]\d{3}$/.test(trimmed)) return null
+  const value = Number(trimmed.replace(',', '.'))
+  if (trimmed === '' || !isFinite(value) || value < 0) return null
   return Math.round(value * 10 ** moneyDigits(currency))
 }
 

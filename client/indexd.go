@@ -735,10 +735,8 @@ func (ic *IndexdClient) Storage(ctx context.Context) (StorageInfo, error) {
 	return ic.storage.get(ctx, ic.queryStorage)
 }
 
-// queryStorage asks the indexer about the space the account has. What waits in
-// the buffers is counted as used already, since it is pinned once it is up, so
-// that the room reported is what further writes may take; a quota lowered
-// below the data pinned leaves none.
+// queryStorage asks the indexer about the space the account has, the buffered data
+// counted as used since it is pinned once up; a quota below the data pinned leaves none.
 func (ic *IndexdClient) queryStorage(ctx context.Context) (StorageInfo, error) {
 	acc, err := ic.backend.Account(ctx)
 	if err != nil {
@@ -1891,9 +1889,8 @@ func (ic *IndexdClient) park(jobs []stores.UploadJob, cause error) {
 	}
 }
 
-// unparkIfRoom puts the parked jobs back in the queue once the indexer reports
-// room for all of them, so that a renter who freed space or upgraded sees them
-// stored, and nothing is uploaded only to be refused and parked again.
+// unparkIfRoom puts the parked jobs back in the queue once the indexer has room for
+// all of them, so that nothing is uploaded only to be refused and parked again.
 func (ic *IndexdClient) unparkIfRoom(ctx context.Context) {
 	parked, err := ic.db.ParkedBytes(ic.share, ic.workgroup)
 	if err != nil || parked == 0 {

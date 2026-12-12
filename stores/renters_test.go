@@ -116,7 +116,10 @@ func TestRenters(t *testing.T) {
 		t.Errorf("an unknown renter: want ErrNotFound, got %v", err)
 	}
 
-	r.Plan, r.NextPlan, r.ConnectKey, r.BillingAddress, r.TaxID, r.StripeCustomer, r.StripeMethod, r.StripeLabel, r.Notes = "team", "small", "ck_123", "1 Main Street\nSpringfield", "DE123456789", "cus_1", "pm_1", "Visa ending in 4242", "first customer"
+	r.Plan, r.NextPlan, r.ConnectKey, r.BillingAddress, r.TaxID, r.Notes = "team", "small", "ck_123", "1 Main Street\nSpringfield", "DE123456789", "first customer"
+	if err := db.SetRenterStripe(r.ID, "cus_1", "pm_1", "Visa ending in 4242"); err != nil {
+		t.Fatalf("SetRenterStripe: %v", err)
+	}
 	if err := db.UpdateRenter(r); err != nil {
 		t.Fatalf("UpdateRenter: %v", err)
 	}

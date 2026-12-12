@@ -161,9 +161,8 @@ func TestStripeCheckout(t *testing.T) {
 	}
 }
 
-// TestStripeProcessing verifies a payment the bank confirms later: the session
-// leaves the invoice open with the payment under way, nothing is charged
-// meanwhile, and the intent's event settles or clears it.
+// TestStripeProcessing verifies a payment the bank confirms later: the invoice stays open with
+// the payment under way, nothing is charged meanwhile, and the intent's event settles or clears it.
 func TestStripeProcessing(t *testing.T) {
 	s, db, _, _, r, inv := siacoinService(t)
 	mailer := &recordingMailer{}
@@ -210,7 +209,7 @@ func TestStripeProcessing(t *testing.T) {
 	if len(invoices) != 2 || invoices[0].Status != stores.InvoiceOpen || invoices[0].Pending != "pi_1" || len(mailer.sent) != 1 {
 		t.Fatalf("want the new invoice open with the charge under way and only its own mail, got %+v, %d mails", invoices, len(mailer.sent))
 	}
-	failed := map[string]any{"id": "pi_1", "status": "requires_payment_method", "metadata": map[string]string{"invoice": invoices[0].Number}}
+	failed := map[string]any{"id": "pi_1", "status": "requires_payment_method", "payment_method": "pm_pi_debit", "metadata": map[string]string{"invoice": invoices[0].Number}}
 	if err := s.HandleStripeEvent(ctx, event("payment_intent.payment_failed", failed), at("2026-04-06T09:00:00Z")); err != nil {
 		t.Fatalf("the failed event: %v", err)
 	}
@@ -238,9 +237,8 @@ func TestMethodLabel(t *testing.T) {
 	}
 }
 
-// TestStripeCharge verifies that a stored card pays an invoice on issue, that a
-// declined charge is told to the renter and tried again a day later, and that a
-// failed intent's event goes to the renter too.
+// TestStripeCharge verifies that a stored method pays an invoice on issue, that a declined
+// charge is mailed and tried again a day later, and that a failed intent's event is mailed too.
 func TestStripeCharge(t *testing.T) {
 	s, db, _, _, r := newService(t)
 	mailer := &recordingMailer{}
@@ -248,10 +246,10 @@ func TestStripeCharge(t *testing.T) {
 	fs := &fakeStripe{}
 	s.SetStripe(fs)
 	ctx := context.Background()
-	r.StripeCustomer, r.StripeMethod = "cus_1", "pm_1"
-	if err := db.UpdateRenter(r); err != nil {
-		t.Fatalf("UpdateRenter: %v", err)
+	if err := db.SetRenterStripe(r.ID, "cus_1", "pm_1", ""); err != nil {
+		t.Fatalf("SetRenterStripe: %v", err)
 	}
+	r, _ = db.Renter(r.ID)
 	r = activeRenter(t, s, db, r, at("2026-03-10T12:00:00Z"))
 
 	// The next month's invoice is charged at once.
@@ -299,7 +297,10 @@ func TestStripeCharge(t *testing.T) {
 	// A failed intent's event mails the renter the link.
 	mails := len(mailer.sent)
 	fourth, _ := s.IssueNextInvoice(ctx, r, at("2026-05-05T10:00:00Z"))
-	intent := map[string]any{"id": "pi_x", "status": "requires_payment_method", "metadata": map[string]string{"invoice": fourth.Number}, "last_payment_error": map[string]string{"message": "insufficient funds"}}
+	intent := map[string]any{"id": "pi_x", "status": "requires_payment_method", "payment_method": "pm_1", "metadata": map[string]string{"invoice": fourth.Number}, "last_payment_error": map[string]string{"message": "insufficient funds"}}
+	if err := s.HandleStripeEvent(ctx, event("payment_intent.payment_failed", map[string]any{"id": "pi_page", "status": "requires_payment_method", "payment_method": "pm_new", "metadata": map[string]string{"invoice": fourth.Number}}), at("2026-05-05T11:00:00Z")); err != nil || len(mailer.sent) != mails {
+		t.Errorf("a decline on the payment page: want no mail, got %d mails, %v", len(mailer.sent)-mails, err)
+	}
 	if err := s.HandleStripeEvent(ctx, event("payment_intent.payment_failed", intent), at("2026-05-05T11:00:00Z")); err != nil {
 		t.Fatalf("the failed event: %v", err)
 	}

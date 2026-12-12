@@ -54,6 +54,7 @@ type RenterService interface {
 	VoidInvoice(ctx context.Context, id int, now time.Time) error
 	ExportInvoices(w io.Writer, from, to time.Time) error
 	ExportLedger(w io.Writer, from, to time.Time) error
+	Received(inv stores.Invoice) (int64, error)
 }
 
 // shareClients is the part of the running server that hands out the client a
@@ -224,20 +225,29 @@ func (api *API) rentersHandlerGET(w http.ResponseWriter, _ *http.Request, _ http
 			writeServiceError(w, err)
 			return
 		}
-		s.Open = openAmount(invoices)
+		if s.Open, err = openAmount(api.service, invoices); err != nil {
+			writeServiceError(w, err)
+			return
+		}
 		summaries = append(summaries, s)
 	}
 	writeJSON(w, summaries)
 }
 
-// openAmount is what the renter still owes on the invoices.
-func openAmount(invoices []stores.Invoice) (open int64) {
+// openAmount is what the renter still owes on the invoices, what was paid
+// towards them in Siacoin taken off.
+func openAmount(svc RenterService, invoices []stores.Invoice) (open int64, err error) {
 	for _, inv := range invoices {
-		if inv.Status == stores.InvoiceOpen || inv.Status == stores.InvoiceOverdue {
-			open += inv.Total
+		if inv.Status != stores.InvoiceOpen && inv.Status != stores.InvoiceOverdue {
+			continue
 		}
+		received, err := svc.Received(inv)
+		if err != nil {
+			return 0, err
+		}
+		open += inv.Total - received
 	}
-	return
+	return open, nil
 }
 
 // renterRequest is the body of POST /renter and PUT /renter/:id. The password

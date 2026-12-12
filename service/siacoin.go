@@ -21,9 +21,8 @@ var (
 	ErrRateStale = errors.New("the exchange rate is not available at the moment")
 )
 
-// SiacoinQuote is what a renter pays in siacoins for the rest of an invoice:
-// the address, the amount at the rate, and how long the quote holds. Open and
-// Received are in the invoice's currency.
+// SiacoinQuote is what a renter pays in siacoins for the rest of an invoice: the address, the
+// amount at the rate, and how long the quote holds; Open and Received are in the invoice's currency.
 type SiacoinQuote struct {
 	Address    string         `json:"address"`
 	Hastings   types.Currency `json:"hastings"`

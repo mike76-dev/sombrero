@@ -1,4 +1,4 @@
-import { FormEvent, useState } from 'react'
+import { FormEvent, useEffect, useState } from 'react'
 import { Account, Settings, changePlan, describe } from './api'
 import { formatBytes, formatMoney } from '../format'
 
@@ -6,6 +6,8 @@ import { formatBytes, formatMoney } from '../format'
 // takes effect and what it costs before they ask for it.
 export function PlanChange({ account, config, onChanged }: { account: Account; config: Settings; onChanged: (account: Account) => void }) {
   const [choice, setChoice] = useState(account.nextPlan || account.plan)
+  // The account refreshed elsewhere, for example by the billing run, resets the choice.
+  useEffect(() => setChoice(account.nextPlan || account.plan), [account.plan, account.nextPlan])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)

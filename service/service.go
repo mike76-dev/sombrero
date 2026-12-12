@@ -228,9 +228,8 @@ func WorkgroupName(handle, suffix string) (string, error) {
 	return handle + "-" + suffix, nil
 }
 
-// CreateWorkgroup makes the renter a workgroup named by the suffix, connected to the
-// share, with its first member where a username is given, who gets full rights on
-// the share; a failure undoes what was made.
+// CreateWorkgroup makes the renter a workgroup named by the suffix, connected to the share,
+// with its first member where a username is given; a failure undoes what was made.
 func (s *Service) CreateWorkgroup(ctx context.Context, r stores.Renter, suffix, username, password string) (stores.Workgroup, error) {
 	name, err := WorkgroupName(r.Handle, suffix)
 	if err != nil {
@@ -288,16 +287,18 @@ func (s *Service) CreateWorkgroup(ctx context.Context, r stores.Renter, suffix, 
 	}
 	if username != "" {
 		if err := s.grantShare(share, wg, username); err != nil {
-			undo()
+			// The connection made an account at the indexer, which goes with the workgroup.
+			if err := s.RemoveWorkgroup(ctx, wg); err != nil {
+				log.Printf("failed to undo the workgroup %s: %v", wg.Name, err)
+			}
 			return stores.Workgroup{}, err
 		}
 	}
 	return wg, nil
 }
 
-// Provision gives a renter who has paid for the first time what the subscription
-// is: the connect key and the first workgroup, named after the handle and empty,
-// for the renter to add members to. A renter who has a workgroup already is left as they are.
+// Provision gives a renter who has paid for the first time the connect key and the first
+// workgroup, named after the handle and empty; one who has a workgroup already is left alone.
 func (s *Service) Provision(ctx context.Context, r stores.Renter) error {
 	wgs, err := s.store.RenterWorkgroups(r.ID)
 	if err != nil {
@@ -486,9 +487,8 @@ func (s *Service) CloseRenter(ctx context.Context, r stores.Renter) error {
 	return s.store.SetRenterStatus(r.ID, stores.RenterClosed)
 }
 
-// deleteConnectKey removes the renter's connect key at the indexer and from the
-// record. The indexer refuses with ErrKeyInUse while an account of the key, deleted
-// but not pruned yet, remains; the key then stays on the record for a later try.
+// deleteConnectKey removes the renter's connect key at the indexer and from the record; while
+// a deleted account of the key awaits pruning the indexer answers ErrKeyInUse and the key stays.
 func (s *Service) deleteConnectKey(ctx context.Context, r stores.Renter) error {
 	if err := s.indexd.DeleteConnectKey(ctx, r.ConnectKey); errors.Is(err, ErrKeyInUse) {
 		return err

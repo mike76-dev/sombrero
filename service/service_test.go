@@ -133,7 +133,7 @@ func (c *fakeConnector) Connect(_ context.Context, serverName string, preAuthori
 	return appKey, nil, nil
 }
 
-// testConfig is a service on the share, billed in euro under a tax rule with a
+// testConfig is a service on the share, billed in EUR under a tax rule with a
 // home rate, a business area and short periods.
 func testConfig(share string) stores.ServiceConfig {
 	return stores.ServiceConfig{

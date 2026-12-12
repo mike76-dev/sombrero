@@ -215,10 +215,10 @@ func (db *Database) IssueInvoice(id int, now, due time.Time, render func(Invoice
 			RETURNING last
 		`
 		var n int
-		if err := tx.QueryRow(ctx, next, now.Year()).Scan(&n); err != nil {
+		if err := tx.QueryRow(ctx, next, now.UTC().Year()).Scan(&n); err != nil {
 			return fmt.Errorf("failed to number the invoice: %w", err)
 		}
-		inv.Number = InvoiceNumber(now.Year(), n)
+		inv.Number = InvoiceNumber(now.UTC().Year(), n)
 		inv.IssuedAt, inv.DueAt, inv.Status = now, due, InvoiceOpen
 		if inv.Total == 0 {
 			inv.Status, inv.PaidVia, inv.PaidAt = InvoicePaid, PaidCredit, now

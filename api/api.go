@@ -786,6 +786,25 @@ func (api *API) accountHandlerPOST(w http.ResponseWriter, req *http.Request, _ h
 	}
 	acc.Workgroup = wg.UUID.String()
 
+	// A renter's member counts against the plan and is granted the share, which the service does.
+	if wg.Renter != 0 {
+		rs, ok := api.renting(w)
+		if !ok {
+			return
+		}
+		r, err := rs.Renter(wg.Renter)
+		if err != nil {
+			writeServiceError(w, err)
+			return
+		}
+		if err := api.service.AddMember(r, wg, acc.Username, acc.Password); err != nil {
+			writeServiceError(w, err)
+			return
+		}
+		writeSuccess(w)
+		return
+	}
+
 	// An account with no password is one anybody can log in as, so it is only
 	// worth having where a share takes guests. Without one it could connect
 	// nowhere, and the refusal says so rather than leaving an open account
@@ -1919,9 +1938,13 @@ func (api *API) workgroupHandlerDELETE(w http.ResponseWriter, req *http.Request,
 
 	// A renter's workgroup holds an account at the indexer, which the service releases.
 	var err error
-	if wg.Renter != 0 && api.service != nil {
+	switch {
+	case wg.Renter != 0 && api.service != nil:
 		err = api.service.RemoveWorkgroup(req.Context(), wg)
-	} else {
+	case wg.Renter != 0:
+		writeError(w, "the workgroup belongs to a renter; the hosted service has to be on to remove it", http.StatusConflict)
+		return
+	default:
 		err = api.store.RemoveWorkgroup(wg)
 	}
 	if err != nil {

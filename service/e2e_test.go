@@ -156,9 +156,8 @@ func (st *stack) issueNext(t *testing.T, periodEnd time.Time) portal.InvoiceInfo
 
 var verifyLink = regexp.MustCompile(`/renter/verify/(\S+)`)
 
-// TestRenterJourney walks a renter from the signup through a payment in Siacoin,
-// the workgroups, a payment and a charge through Stripe, the ladder of an unpaid
-// invoice down to the suspension, and the way back.
+// TestRenterJourney walks a renter from the signup through payments in Siacoin and
+// through Stripe, the workgroups, and the ladder of an unpaid invoice down and back.
 func TestRenterJourney(t *testing.T) {
 	st := newStack(t)
 	ctx := context.Background()

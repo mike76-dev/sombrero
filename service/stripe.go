@@ -69,9 +69,8 @@ type IntentParams struct {
 	IdempotencyKey string
 }
 
-// Intent is a PaymentIntent as far as the service reads it. Status is Stripe's
-// word for where it stands; succeeded is the one that pays, processing is a
-// payment the bank has yet to confirm.
+// Intent is a PaymentIntent as far as the service reads it. Status is Stripe's word for
+// where it stands: succeeded pays, processing awaits the bank's confirmation.
 type Intent struct {
 	ID            string `json:"id"`
 	Status        string `json:"status"`
@@ -366,7 +365,7 @@ func (s *Service) stripeCustomer(ctx context.Context, r stores.Renter) (stores.R
 		return r, err
 	}
 	r.StripeCustomer = id
-	return r, s.store.UpdateRenter(r)
+	return r, s.store.SetRenterStripe(r.ID, r.StripeCustomer, r.StripeMethod, r.StripeLabel)
 }
 
 // StripeCheckout opens a Checkout session for the rest of the invoice and
@@ -405,16 +404,14 @@ func (s *Service) RemoveMethod(ctx context.Context, r stores.Renter) error {
 			return err
 		}
 	}
-	r.StripeMethod, r.StripeLabel = "", ""
-	return s.store.UpdateRenter(r)
+	return s.store.SetRenterStripe(r.ID, r.StripeCustomer, "", "")
 }
 
 // chargeRetry is how long a failed charge of the stored method waits for the next try.
 const chargeRetry = 24 * time.Hour
 
-// chargeMethod charges the renter's stored method for the rest of the invoice,
-// where one is stored, no payment is under way and the last try is a day old. A
-// charge that does not succeed is told to the renter with the link to pay by hand.
+// chargeMethod charges the renter's stored method for the rest of the invoice, where one is
+// stored, nothing is under way and the last try is a day old; a failure is mailed with the link.
 func (s *Service) chargeMethod(ctx context.Context, r stores.Renter, inv stores.Invoice, now time.Time) error {
 	if s.stripe == nil || r.StripeMethod == "" || r.StripeCustomer == "" || inv.Pending != "" {
 		return nil
@@ -434,7 +431,7 @@ func (s *Service) chargeMethod(ctx context.Context, r stores.Renter, inv stores.
 	}
 	intent, err := s.stripe.CreatePaymentIntent(ctx, IntentParams{
 		Customer: r.StripeCustomer, PaymentMethod: r.StripeMethod, Currency: inv.Currency, Amount: inv.Total - received,
-		Invoice: inv.Number, IdempotencyKey: inv.Number + "@" + now.UTC().Format(time.RFC3339),
+		Invoice: inv.Number, IdempotencyKey: inv.Number + "@" + now.UTC().Format("2006-01-02"),
 	})
 	if err != nil {
 		return fmt.Errorf("failed to charge the payment method for %s: %w", inv.Number, err)
@@ -486,10 +483,8 @@ func (s *Service) settleStripe(ctx context.Context, number string, intent Intent
 	return nil
 }
 
-// HandleStripeEvent acts on a webhook event: a completed Checkout stores the
-// method and pays the invoice, or notes the payment under way; a succeeded
-// intent pays, a failed one is told to the renter, and a refund is recorded.
-// Other events are ignored.
+// HandleStripeEvent acts on a webhook event: a completed Checkout stores the method and pays
+// or notes the payment under way, an intent pays or fails, a refund is recorded; the rest is ignored.
 func (s *Service) HandleStripeEvent(ctx context.Context, ev StripeEvent, now time.Time) error {
 	switch ev.Type {
 	case "checkout.session.completed":
@@ -547,7 +542,8 @@ func (s *Service) HandleStripeEvent(ctx context.Context, ev StripeEvent, now tim
 				return err
 			}
 		}
-		if inv.Status == stores.InvoiceOpen || inv.Status == stores.InvoiceOverdue {
+		// A decline on the payment page the renter saw themselves; the stored method's is mailed.
+		if (inv.Status == stores.InvoiceOpen || inv.Status == stores.InvoiceOverdue) && r.StripeMethod != "" && intent.PaymentMethod == r.StripeMethod {
 			return s.sendChargeFailed(ctx, r, inv)
 		}
 		return nil
@@ -582,9 +578,8 @@ func (s *Service) HandleStripeEvent(ctx context.Context, ev StripeEvent, now tim
 	return nil
 }
 
-// replaceInvoice issues the refunded invoice's period anew, since the period
-// is owed again; a renter closed meanwhile is not billed. A goodwill refund is
-// followed by the operator voiding the replacement.
+// replaceInvoice issues the refunded invoice's period anew, since it is owed again; a renter
+// closed meanwhile is not billed, and a goodwill refund is followed by the operator voiding it.
 func (s *Service) replaceInvoice(ctx context.Context, refunded stores.Invoice, now time.Time) error {
 	r, err := s.store.Renter(refunded.Renter)
 	if err != nil {
@@ -609,9 +604,8 @@ func (s *Service) replaceInvoice(ctx context.Context, refunded stores.Invoice, n
 	return nil
 }
 
-// storeMethod keeps the customer and the method a Checkout session paid with,
-// for the invoices to come, with the label the renter sees it under. A method
-// whose label cannot be read is kept without one.
+// storeMethod keeps the customer and the method a Checkout session paid with, for the
+// invoices to come, with the label the renter sees it under; one that cannot be read is left empty.
 func (s *Service) storeMethod(ctx context.Context, inv stores.Invoice, customer, intentID string) error {
 	r, err := s.store.Renter(inv.Renter)
 	if err != nil {
@@ -632,5 +626,5 @@ func (s *Service) storeMethod(ctx context.Context, inv stores.Invoice, customer,
 			r.StripeLabel = m.Label
 		}
 	}
-	return s.store.UpdateRenter(r)
+	return s.store.SetRenterStripe(r.ID, r.StripeCustomer, r.StripeMethod, r.StripeLabel)
 }

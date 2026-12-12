@@ -53,9 +53,8 @@ type SMTPMailer struct {
 	cfg stores.MailConfig
 }
 
-// Send implements Mailer. The message goes out in the background, so that the
-// answer to a signup or a reset does not tell how long the mail server took,
-// or whether a mail was sent at all; a failure is logged.
+// Send implements Mailer. The message goes out in the background, so that the answer
+// to a signup or a reset does not tell whether a mail was sent; a failure is logged.
 func (s *SMTPMailer) Send(_ context.Context, m Message) error {
 	go func() {
 		if err := s.send(context.Background(), m); err != nil {

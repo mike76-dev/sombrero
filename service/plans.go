@@ -20,10 +20,8 @@ type Usage struct {
 	Quota uint64 `json:"quota"`
 }
 
-// RequestPlanChange moves the renter to the plan as they ask. A dearer plan is
-// theirs at once, with an invoice for the difference over the rest of the period
-// paid; a cheaper one when that period ends, invoiced at its price. Asking for the
-// plan they are on cancels a pending move. The invoice, where one is issued, is returned.
+// RequestPlanChange moves the renter to the plan: a dearer one at once, with an invoice for
+// the rest of the period; a cheaper one when it ends. Asking for the plan held cancels a pending move.
 func (s *Service) RequestPlanChange(ctx context.Context, r stores.Renter, plan string, now time.Time) (stores.Renter, stores.Invoice, error) {
 	p, err := s.store.Plan(plan)
 	if errors.Is(err, stores.ErrNotFound) || (err == nil && !p.Active && plan != r.Plan) {
@@ -72,9 +70,8 @@ func (s *Service) RequestPlanChange(ctx context.Context, r stores.Renter, plan s
 	return r, inv, nil
 }
 
-// upgradeInvoice issues the invoice for the difference between the plans over
-// the days left of the period paid, by the days of its month; none where no
-// period covers today or nothing is owed.
+// upgradeInvoice issues the invoice for the difference between the plans over the days
+// left of the period paid; none where no period covers today or nothing is owed.
 func (s *Service) upgradeInvoice(ctx context.Context, r stores.Renter, from, to stores.Plan, invoices []stores.Invoice, now time.Time) (stores.Invoice, error) {
 	y, m, d := now.UTC().Date()
 	today := time.Date(y, m, d, 0, 0, 0, 0, time.UTC)

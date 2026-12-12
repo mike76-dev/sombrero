@@ -350,9 +350,8 @@ func TestHastings(t *testing.T) {
 	}
 }
 
-// TestSiacoinProvisioningFailure verifies that a payment stands when the indexer
-// refuses the provisioning it triggers: the output is matched, nothing is credited
-// twice, and the billing run activates the renter later.
+// TestSiacoinProvisioningFailure verifies that a payment stands when the indexer refuses the
+// provisioning: the output is matched, nothing is credited twice, and the billing run activates later.
 func TestSiacoinProvisioningFailure(t *testing.T) {
 	s, db, admin, _, r := newService(t)
 	fw := &fakeWallet{}
