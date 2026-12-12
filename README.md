@@ -630,7 +630,7 @@ service:
 ```
 
 ### Plans and renters
-The plans are edited on the Plans page of the administration: each has a key, a name, a capacity, a monthly price, and the number of workgroups and of members per workgroup it allows. A plan that is not active is kept for the renters who are on it, but is not offered to new ones.
+The plans are edited on the Plans page of the administration: each has a key, a name, a capacity, a monthly price, and the number of workgroups and of members across them it allows. A plan that is not active is kept for the renters who are on it, but is not offered to new ones.
 
 A renter is either created by the operator on the Renters page, or signs up on their own at `/renter/signup` when `signup` is set. A signup asks for an e-mail address, a password, a handle, the plan, the billing details, and the acceptance of the terms; the address is verified by a link sent to it, after which the first invoice is issued. The renter becomes active when it is paid, and the service then creates the app account at the `indexd` node, applies the plan's quota, and lets the renter create their workgroups and members in the renter area. Those are ordinary workgroups and accounts of this server, connected to the renters' share with the renter's key, so they log in to the library and connect to the share like any other account.
 

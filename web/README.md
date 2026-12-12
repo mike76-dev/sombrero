@@ -96,7 +96,7 @@ The address and the password the UI uses to reach the API. The address is `/api`
 
 ### Plans
 
-Shown on a server that runs as a [hosted service](../README.md#hosted-service). The plans the renters choose from, each with its key, name, quota, net price per month, and the number of members per workgroup and of workgroups it allows, and whether it is offered or retired. **New plan** creates one, and a plan in the list is opened for editing; saving a plan writes its quota to the indexer, which is where the capacity is enforced. A retired plan is kept for the renters who are on it and is not offered to new ones.
+Shown on a server that runs as a [hosted service](../README.md#hosted-service). The plans the renters choose from, each with its key, name, quota, net price per month, and the number of workgroups and of members across them it allows, and whether it is offered or retired. **New plan** creates one, and a plan in the list is opened for editing; saving a plan writes its quota to the indexer, which is where the capacity is enforced. A retired plan is kept for the renters who are on it and is not offered to new ones.
 
 ### Renters
 
