@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/julienschmidt/httprouter"
+	"github.com/mike76-dev/sombrero/api"
 	"github.com/mike76-dev/sombrero/service"
 	"github.com/mike76-dev/sombrero/stores"
 	"go.sia.tech/core/types"
@@ -43,7 +44,7 @@ type Service interface {
 	VerifyEmail(ctx context.Context, token string, now time.Time) (stores.Renter, error)
 	ResendVerification(ctx context.Context, email string) error
 	RequestPasswordReset(ctx context.Context, email string) error
-	ResetPassword(ctx context.Context, token, password string) error
+	ResetPassword(ctx context.Context, token, password string) (stores.Renter, error)
 	Login(email, password string) (stores.Renter, error)
 	Renter(id int) (stores.Renter, error)
 
@@ -140,13 +141,14 @@ type Handler struct {
 
 	mu       sync.Mutex
 	sessions map[string]session
+	mails    map[string][]time.Time // when each address of origin last had mails sent
 
 	now func() time.Time // the clock, replaceable by the tests
 }
 
 // New returns a handler for the renter area over the service.
 func New(svc Service, cfg stores.ServiceConfig) *Handler {
-	h := &Handler{router: httprouter.New(), svc: svc, cfg: cfg, sessions: map[string]session{}, now: time.Now}
+	h := &Handler{router: httprouter.New(), svc: svc, cfg: cfg, sessions: map[string]session{}, mails: map[string][]time.Time{}, now: time.Now}
 	h.router.GET("/settings", h.settingsHandler)
 	h.router.GET("/terms", h.termsHandler)
 	h.router.GET("/tax", h.taxHandler)
@@ -347,7 +349,7 @@ func (h *Handler) taxHandler(w http.ResponseWriter, req *http.Request, _ httprou
 
 func (h *Handler) signupHandler(w http.ResponseWriter, req *http.Request, _ httprouter.Params) {
 	var body service.SignupRequest
-	if !h.decode(w, req, &body) {
+	if !h.decode(w, req, &body) || !h.rationMail(w, req) {
 		return
 	}
 	r, err := h.svc.Signup(req.Context(), body)
@@ -355,6 +357,7 @@ func (h *Handler) signupHandler(w http.ResponseWriter, req *http.Request, _ http
 		h.writeServiceError(w, err)
 		return
 	}
+	h.noteMail(req)
 	writeJSONStatus(w, http.StatusCreated, accountOf(r))
 }
 
@@ -378,13 +381,14 @@ func (h *Handler) resendHandler(w http.ResponseWriter, req *http.Request, _ http
 	var body struct {
 		Email string `json:"email"`
 	}
-	if !h.decode(w, req, &body) {
+	if !h.decode(w, req, &body) || !h.rationMail(w, req) {
 		return
 	}
 	if err := h.svc.ResendVerification(req.Context(), body.Email); err != nil {
 		h.writeServiceError(w, err)
 		return
 	}
+	h.noteMail(req)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -420,13 +424,14 @@ func (h *Handler) resetHandler(w http.ResponseWriter, req *http.Request, _ httpr
 	var body struct {
 		Email string `json:"email"`
 	}
-	if !h.decode(w, req, &body) {
+	if !h.decode(w, req, &body) || !h.rationMail(w, req) {
 		return
 	}
 	if err := h.svc.RequestPasswordReset(req.Context(), body.Email); err != nil {
 		h.writeServiceError(w, err)
 		return
 	}
+	h.noteMail(req)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -438,11 +443,58 @@ func (h *Handler) passwordHandler(w http.ResponseWriter, req *http.Request, _ ht
 	if !h.decode(w, req, &body) {
 		return
 	}
-	if err := h.svc.ResetPassword(req.Context(), body.Token, body.Password); err != nil {
+	r, err := h.svc.ResetPassword(req.Context(), body.Token, body.Password)
+	if err != nil {
 		h.writeServiceError(w, err)
 		return
 	}
+	// Whoever held the old password is logged out everywhere.
+	h.mu.Lock()
+	for token, s := range h.sessions {
+		if s.renter == r.ID {
+			delete(h.sessions, token)
+		}
+	}
+	h.mu.Unlock()
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// Mails sent at a visitor's request are rationed by the address of origin, so
+// that nobody floods an inbox or the mail server through the signup, the
+// resend or the reset.
+const (
+	mailLimit  = 5
+	mailWindow = 15 * time.Minute
+)
+
+// rationMail refuses a request for a mail once its address of origin has had
+// its share, and reports whether the request may go on; a mail that goes out
+// is then counted with noteMail.
+func (h *Handler) rationMail(w http.ResponseWriter, req *http.Request) bool {
+	host := api.RemoteHost(req)
+	now := h.now()
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	recent := h.mails[host][:0]
+	for _, t := range h.mails[host] {
+		if now.Sub(t) < mailWindow {
+			recent = append(recent, t)
+		}
+	}
+	h.mails[host] = recent
+	if len(recent) >= mailLimit {
+		writeError(w, "too many requests; please try again later", http.StatusTooManyRequests)
+		return false
+	}
+	return true
+}
+
+// noteMail counts a mail sent at the request's asking against its address of origin.
+func (h *Handler) noteMail(req *http.Request) {
+	host := api.RemoteHost(req)
+	h.mu.Lock()
+	h.mails[host] = append(h.mails[host], h.now())
+	h.mu.Unlock()
 }
 
 // meHandler tells the page who is logged in: nobody is 204, not a failure, since the

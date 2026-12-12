@@ -8,6 +8,7 @@ import (
 	"io"
 	"log"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/mike76-dev/sombrero/stores"
@@ -422,6 +423,14 @@ func (s *Service) reconcileRenter(ctx context.Context, renter int, now time.Time
 	return err
 }
 
+// cell keeps a value that a spreadsheet would take for a formula from being run as one.
+func cell(s string) string {
+	if s != "" && strings.ContainsRune("=+-@\t\r", rune(s[0])) {
+		return "'" + s
+	}
+	return s
+}
+
 // ExportInvoices writes the invoices issued from one time up to another as CSV,
 // one row per invoice, for the books.
 func (s *Service) ExportInvoices(w io.Writer, from, to time.Time) error {
@@ -438,8 +447,8 @@ func (s *Service) ExportInvoices(w io.Writer, from, to time.Time) error {
 		"currency", "net", "tax_rate_percent", "tax", "credit_applied", "total", "status", "paid_at", "paid_via", "paid_reference"})
 	for _, inv := range invoices {
 		r := renters[inv.Renter]
-		cw.Write([]string{inv.Number, day(inv.IssuedAt), day(inv.DueAt), r.Handle, r.Email, r.Country, r.TaxID,
-			day(inv.PeriodStart), day(inv.PeriodEnd), inv.PlanName, inv.Currency,
+		cw.Write([]string{inv.Number, day(inv.IssuedAt), day(inv.DueAt), cell(r.Handle), cell(r.Email), r.Country, cell(r.TaxID),
+			day(inv.PeriodStart), day(inv.PeriodEnd), cell(inv.PlanName), inv.Currency,
 			decimal(inv.Net, inv.Currency), strconv.FormatFloat(float64(inv.TaxRate)/100, 'f', -1, 64), decimal(inv.Tax, inv.Currency),
 			decimal(inv.CreditApplied, inv.Currency), decimal(inv.Total, inv.Currency), string(inv.Status),
 			day(inv.PaidAt), string(inv.PaidVia), inv.PaidReference})
@@ -471,7 +480,7 @@ func (s *Service) ExportLedger(w io.Writer, from, to time.Time) error {
 				}
 			}
 		}
-		cw.Write([]string{e.OutputID.String(), e.TxnID.String(), renters[e.Renter].Handle, stamp(e.SeenAt), stamp(e.FinalAt), string(e.State),
+		cw.Write([]string{e.OutputID.String(), e.TxnID.String(), cell(renters[e.Renter].Handle), stamp(e.SeenAt), stamp(e.FinalAt), string(e.State),
 			e.Value.String(), e.Currency, strconv.FormatFloat(e.Rate, 'f', -1, 64), decimal(e.FiatValue, e.Currency), number, decimal(e.Credit, e.Currency)})
 	}
 	cw.Flush()

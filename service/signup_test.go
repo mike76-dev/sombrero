@@ -390,13 +390,13 @@ func TestPasswordReset(t *testing.T) {
 	}
 	token := tokenOf(t, mailer.last(t), "/renter/reset/")
 
-	if err := s.ResetPassword(ctx, token, "short"); err == nil {
+	if _, err := s.ResetPassword(ctx, token, "short"); err == nil {
 		t.Error("a short password: want an error")
 	}
-	if err := s.ResetPassword(ctx, token, "newsecret"); err != nil {
+	if _, err := s.ResetPassword(ctx, token, "newsecret"); err != nil {
 		t.Fatalf("ResetPassword: %v", err)
 	}
-	if err := s.ResetPassword(ctx, token, "another1"); !errors.Is(err, stores.ErrNotFound) {
+	if _, err := s.ResetPassword(ctx, token, "another1"); !errors.Is(err, stores.ErrNotFound) {
 		t.Errorf("a used token: want ErrNotFound, got %v", err)
 	}
 	if _, err := s.Login(r.Email, "secret123"); !errors.Is(err, stores.ErrRenterLogin) {

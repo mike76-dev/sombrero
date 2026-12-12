@@ -182,8 +182,8 @@ func (api *API) planHandlerPUT(w http.ResponseWriter, req *http.Request, ps http
 		writeError(w, "the plan needs a name", http.StatusBadRequest)
 	case plan.QuotaBytes <= 0:
 		writeError(w, "the plan needs a quota above zero", http.StatusBadRequest)
-	case plan.Price < 0:
-		writeError(w, "the price cannot be negative", http.StatusBadRequest)
+	case plan.Price <= 0:
+		writeError(w, "the plan needs a price above zero", http.StatusBadRequest)
 	case plan.MaxMembers < 1 || plan.MaxWorkgroups < 1:
 		writeError(w, "the plan has to allow at least one workgroup and one member", http.StatusBadRequest)
 	default:

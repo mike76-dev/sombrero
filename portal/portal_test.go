@@ -93,17 +93,17 @@ func (f *fakeService) RequestPasswordReset(_ context.Context, email string) erro
 	return nil
 }
 
-func (f *fakeService) ResetPassword(_ context.Context, token, password string) error {
+func (f *fakeService) ResetPassword(_ context.Context, token, password string) (stores.Renter, error) {
 	if len(password) < 8 {
-		return service.ValidationError("the password needs at least 8 characters")
+		return stores.Renter{}, service.ValidationError("the password needs at least 8 characters")
 	}
 	email, ok := f.tokens[token]
 	if !ok {
-		return stores.ErrNotFound
+		return stores.Renter{}, stores.ErrNotFound
 	}
 	delete(f.tokens, token)
 	f.password[email] = password
-	return nil
+	return f.renters[email], nil
 }
 
 func (f *fakeService) Login(email, password string) (stores.Renter, error) {
@@ -485,6 +485,45 @@ func TestLoginAndReset(t *testing.T) {
 	}
 	if w := call(h, http.MethodPost, "/login", map[string]string{"email": "alice@example.com", "password": "newsecret"}, nil); w.Code != http.StatusOK {
 		t.Errorf("login with the new password: want 200, got %d", w.Code)
+	}
+}
+
+// TestMailRation verifies that the mails a visitor asks for are rationed by their
+// address, failed requests not counted, and that the ration expires.
+func TestMailRation(t *testing.T) {
+	h, f := newHandler()
+	call(h, http.MethodPost, "/signup", signup, nil)
+	for i := 0; i < mailLimit-1; i++ {
+		if w := call(h, http.MethodPost, "/resend", map[string]string{"email": "alice@example.com"}, nil); w.Code != http.StatusNoContent {
+			t.Fatalf("resend %d: want 204, got %d", i, w.Code)
+		}
+	}
+	if w := call(h, http.MethodPost, "/reset", map[string]string{"email": "alice@example.com"}, nil); w.Code != http.StatusTooManyRequests {
+		t.Errorf("one mail past the ration: want 429, got %d", w.Code)
+	}
+	if len(f.resets) != 0 {
+		t.Errorf("want no reset mailed past the ration, got %d", len(f.resets))
+	}
+	h.now = func() time.Time { return time.Now().Add(mailWindow + time.Minute) }
+	if w := call(h, http.MethodPost, "/reset", map[string]string{"email": "alice@example.com"}, nil); w.Code != http.StatusNoContent {
+		t.Errorf("after the window: want 204, got %d", w.Code)
+	}
+}
+
+// TestResetEndsSessions verifies that setting a new password logs the renter out everywhere.
+func TestResetEndsSessions(t *testing.T) {
+	h, f := newHandler()
+	call(h, http.MethodPost, "/signup", signup, nil)
+	in := call(h, http.MethodPost, "/login", map[string]string{"email": "alice@example.com", "password": "secret123"}, nil)
+	if w := call(h, http.MethodGet, "/me", nil, in); w.Code != http.StatusOK {
+		t.Fatalf("GET /me: want 200, got %d", w.Code)
+	}
+	f.tokens["reset-token"] = "alice@example.com"
+	if w := call(h, http.MethodPost, "/password", map[string]string{"token": "reset-token", "password": "newsecret1"}, nil); w.Code != http.StatusNoContent {
+		t.Fatalf("POST /password: want 204, got %d (%s)", w.Code, w.Body.String())
+	}
+	if w := call(h, http.MethodGet, "/me", nil, in); w.Code != http.StatusNoContent {
+		t.Errorf("GET /me with the old session: want 204, got %d", w.Code)
 	}
 }
 

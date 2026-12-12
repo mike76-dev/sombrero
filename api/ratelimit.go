@@ -110,7 +110,7 @@ func Ratelimit(ctx context.Context) func(http.Handler) http.Handler {
 	rl := newRatelimiter(ctx)
 	return func(h http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-			host := getRemoteHost(req)
+			host := RemoteHost(req)
 			if rl.limitExceeded(host) {
 				writeError(w, "too many requests", http.StatusTooManyRequests)
 				return
@@ -125,13 +125,13 @@ func Ratelimit(ctx context.Context) func(http.Handler) http.Handler {
 	}
 }
 
-// getRemoteHost returns the address of the remote host. A reverse proxy on the
+// RemoteHost returns the address of the remote host. A reverse proxy on the
 // same machine makes every request arrive from loopback, and the client it was
 // made for is the last entry of X-Forwarded-For: a proxy appends the peer it
 // saw to whatever the client sent, so that entry is the only one the client
 // cannot write. Coming from anywhere else the header is the client's own to
 // make up, and is ignored.
-func getRemoteHost(r *http.Request) (host string) {
+func RemoteHost(r *http.Request) (host string) {
 	host, _, _ = net.SplitHostPort(r.RemoteAddr)
 	if ip := net.ParseIP(host); ip == nil || !ip.IsLoopback() {
 		return

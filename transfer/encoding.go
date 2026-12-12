@@ -138,6 +138,7 @@ func (s *Share) DecodeFrom(d *types.Decoder) {
 func (w Workgroup) EncodeTo(e *types.Encoder) {
 	e.Write(w.UUID[:])
 	e.WriteString(w.Name)
+	e.WriteString(w.Renter)
 	types.EncodeSlice(e, w.PublicDirs)
 }
 
@@ -145,6 +146,7 @@ func (w Workgroup) EncodeTo(e *types.Encoder) {
 func (w *Workgroup) DecodeFrom(d *types.Decoder) {
 	d.Read(w.UUID[:])
 	w.Name = d.ReadString()
+	w.Renter = d.ReadString()
 	types.DecodeSlice(d, &w.PublicDirs)
 }
 

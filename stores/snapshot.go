@@ -105,7 +105,11 @@ func (db *Database) SnapshotServer(w io.Writer) (stats ServerStats, err error) {
 		})
 	}
 
-	const workgroups = `SELECT id, uuid, name FROM workgroups WHERE uuid <> $1 ORDER BY id`
+	const workgroups = `
+		SELECT w.id, w.uuid, w.name, COALESCE(r.handle, '')
+		FROM workgroups w LEFT JOIN renters r ON r.id = w.renter
+		WHERE w.uuid <> $1 ORDER BY w.id
+	`
 	rows, err = tx.Query(ctx, workgroups, AnonymousWorkgroup[:])
 	if err != nil {
 		return stats, fmt.Errorf("failed to read the workgroups: %w", err)
@@ -120,11 +124,13 @@ func (db *Database) SnapshotServer(w io.Writer) (stats ServerStats, err error) {
 		var id int
 		var u []byte
 		var name *string
-		if err := row.Scan(&id, &u, &name); err != nil {
+		var renter string
+		if err := row.Scan(&id, &u, &name, &renter); err != nil {
 			return struct{}{}, err
 		}
 		wa := &transfer.WorkgroupAccounts{}
 		copy(wa.Workgroup.UUID[:], u)
+		wa.Workgroup.Renter = renter
 		if name != nil {
 			wa.Workgroup.Name = *name
 		}

@@ -53,8 +53,20 @@ type SMTPMailer struct {
 	cfg stores.MailConfig
 }
 
-// Send implements Mailer.
-func (s *SMTPMailer) Send(ctx context.Context, m Message) error {
+// Send implements Mailer. The message goes out in the background, so that the
+// answer to a signup or a reset does not tell how long the mail server took,
+// or whether a mail was sent at all; a failure is logged.
+func (s *SMTPMailer) Send(_ context.Context, m Message) error {
+	go func() {
+		if err := s.send(context.Background(), m); err != nil {
+			log.Printf("Mail to %s (%s): %v", m.To, m.Subject, err)
+		}
+	}()
+	return nil
+}
+
+// send delivers the message over SMTP within the mail timeout.
+func (s *SMTPMailer) send(ctx context.Context, m Message) error {
 	port := s.cfg.Port
 	if port == 0 {
 		port = stores.DefaultMailPort

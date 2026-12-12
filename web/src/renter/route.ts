@@ -20,7 +20,13 @@ export function parseRoute(pathname: string): Route {
     .replace(/^\/renter\/?/, '')
     .split('/')
     .filter((s) => s !== '')
-    .map(decodeURIComponent)
+    .map((s) => {
+      try {
+        return decodeURIComponent(s)
+      } catch {
+        return s
+      }
+    })
   switch (segments[0]) {
     case 'signup':
       return { page: 'signup' }

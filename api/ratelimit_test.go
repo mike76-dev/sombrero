@@ -201,7 +201,7 @@ func TestTheForwardedHeaderIsReadFromTheEnd(t *testing.T) {
 			for _, v := range tt.xff {
 				req.Header.Add("X-Forwarded-For", v)
 			}
-			if host := getRemoteHost(req); host != tt.want {
+			if host := RemoteHost(req); host != tt.want {
 				t.Errorf("want %q, got %q", tt.want, host)
 			}
 		})

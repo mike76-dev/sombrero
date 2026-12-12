@@ -6,15 +6,22 @@ import { Invoice, checkout, describe } from './api'
 export function OnlinePayment({ invoice, onRefresh }: { invoice: Invoice; onRefresh: () => void }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const returned = new URLSearchParams(location.search).get('paid') === '1'
+  const [returned, setReturned] = useState(() => new URLSearchParams(location.search).get('paid') === '1')
+  const [unconfirmed, setUnconfirmed] = useState(false)
 
-  // Back from the checkout, the confirmation arrives within moments; the page asks for a minute.
+  // Back from the checkout, the confirmation arrives within moments; the page asks for a
+  // minute, then offers the payment again, since a reload must not ask forever.
   useEffect(() => {
     if (!returned) return
+    history.replaceState(null, '', location.pathname)
     let polls = 0
     const id = setInterval(() => {
       onRefresh()
-      if (++polls >= 12) clearInterval(id)
+      if (++polls >= 12) {
+        clearInterval(id)
+        setReturned(false)
+        setUnconfirmed(true)
+      }
     }, 5000)
     return () => clearInterval(id)
   }, [returned, onRefresh])
@@ -37,6 +44,12 @@ export function OnlinePayment({ invoice, onRefresh }: { invoice: Invoice; onRefr
         <p className="muted">The payment is being confirmed. This page updates on its own; the invoice shows as paid once the confirmation has arrived.</p>
       ) : (
         <>
+          {unconfirmed && (
+            <p className="muted">
+              The confirmation of the payment has not arrived yet. The invoice is marked paid as soon as the payment service reports it; please do not
+              pay again unless the payment was not made.
+            </p>
+          )}
           <div className="row">
             <button className="btn btn-primary" onClick={pay} disabled={busy}>
               Pay online

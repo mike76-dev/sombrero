@@ -60,19 +60,10 @@ type SignupRequest struct {
 	AcceptTerms    bool   `json:"acceptTerms"`
 }
 
-// Plans lists the plans a renter may sign up for or move to, cheapest first.
+// Plans lists the plans, cheapest first, the retired ones marked as such: a
+// renter on one of those still has to see it, though nobody may move to it.
 func (s *Service) Plans() ([]stores.Plan, error) {
-	plans, err := s.store.Plans()
-	if err != nil {
-		return nil, err
-	}
-	active := plans[:0]
-	for _, p := range plans {
-		if p.Active {
-			active = append(active, p)
-		}
-	}
-	return active, nil
+	return s.store.Plans()
 }
 
 // Signup creates the renter as pending and mails them the link that verifies
@@ -237,16 +228,17 @@ func (s *Service) RequestPasswordReset(ctx context.Context, email string) error 
 	return s.mailer.Send(ctx, Message{To: r.Email, Subject: "Set a new password", Body: body})
 }
 
-// ResetPassword takes the token from the reset link and sets the password.
-func (s *Service) ResetPassword(ctx context.Context, token, password string) error {
+// ResetPassword takes the token from the reset link, sets the password and
+// returns the renter, whose sessions the caller ends.
+func (s *Service) ResetPassword(ctx context.Context, token, password string) (stores.Renter, error) {
 	if err := checkPassword(password); err != nil {
-		return err
+		return stores.Renter{}, err
 	}
 	r, err := s.store.ConsumeRenterToken(token, stores.TokenReset)
 	if err != nil {
-		return err
+		return stores.Renter{}, err
 	}
-	return s.store.SetRenterPassword(r.ID, password)
+	return r, s.store.SetRenterPassword(r.ID, password)
 }
 
 // Login returns the renter the credentials belong to, or stores.ErrRenterLogin.

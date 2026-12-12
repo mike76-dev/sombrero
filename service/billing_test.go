@@ -60,6 +60,15 @@ func TestTaxRule(t *testing.T) {
 }
 
 // at is a moment in the tests' calendar.
+// TestCell verifies that a value a spreadsheet would run as a formula is quoted.
+func TestCell(t *testing.T) {
+	for in, want := range map[string]string{"acme": "acme", "=1+1": "'=1+1", "+49": "'+49", "-x": "'-x", "@a": "'@a", "": ""} {
+		if got := cell(in); got != want {
+			t.Errorf("cell(%q): want %q, got %q", in, want, got)
+		}
+	}
+}
+
 func at(day string) time.Time {
 	t, err := time.Parse(time.RFC3339, day)
 	if err != nil {

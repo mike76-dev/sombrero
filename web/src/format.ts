@@ -39,11 +39,14 @@ export function parseMoney(text: string, currency: string): number | null {
 }
 
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' })
+const dayFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeZone: 'UTC' })
 
-// formatDate shows the day of a time the API returned.
+// formatDate shows the day of a time the API returned. A day without a time of
+// its own, as the billing periods are, is the same day in every zone.
 export function formatDate(iso: string): string {
   const t = new Date(iso)
-  return isNaN(t.getTime()) ? '' : dateFormat.format(t)
+  if (isNaN(t.getTime())) return ''
+  return iso.endsWith('T00:00:00Z') ? dayFormat.format(t) : dateFormat.format(t)
 }
 
 const timeFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
