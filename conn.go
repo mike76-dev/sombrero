@@ -1945,7 +1945,7 @@ func (c *connection) processRequest(req *smb2.Request) (smb2.GenericResponse, *s
 				if errors.Is(err, errFileDeleted) {
 					status = smb2.STATUS_DELETE_PENDING
 				} else {
-					if errors.Is(err, client.ErrBacklogFull) || errors.Is(err, client.ErrRestricted) {
+					if errors.Is(err, client.ErrBacklogFull) || errors.Is(err, client.ErrRestricted) || errors.Is(err, client.ErrQuotaFull) {
 						status = smb2.STATUS_DISK_FULL
 					}
 					op.file.failUpload(err)
@@ -3003,6 +3003,8 @@ func (c *connection) processRequest(req *smb2.Request) (smb2.GenericResponse, *s
 					status := uint32(smb2.STATUS_UNEXPECTED_NETWORK_ERROR)
 					if errors.Is(err, errTruncateSent) {
 						status = smb2.STATUS_DATA_ERROR
+					} else if errors.Is(err, client.ErrRestricted) || errors.Is(err, client.ErrQuotaFull) {
+						status = smb2.STATUS_DISK_FULL
 					}
 					resp := smb2.NewErrorResponse(sir, status, 0, nil)
 					return resp, ss, nil

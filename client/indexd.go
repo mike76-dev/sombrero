@@ -735,16 +735,27 @@ func (ic *IndexdClient) Storage(ctx context.Context) (StorageInfo, error) {
 	return ic.storage.get(ctx, ic.queryStorage)
 }
 
-// queryStorage asks the indexer about the space the account has.
+// queryStorage asks the indexer about the space the account has. What waits in
+// the buffers is counted as used already, since it is pinned once it is up, so
+// that the room reported is what further writes may take; a quota lowered
+// below the data pinned leaves none.
 func (ic *IndexdClient) queryStorage(ctx context.Context) (StorageInfo, error) {
 	acc, err := ic.backend.Account(ctx)
 	if err != nil {
 		return StorageInfo{}, err
 	}
-
+	pending, err := ic.db.BufferedBytes(ic.share, ic.workgroup)
+	if err != nil {
+		return StorageInfo{}, err
+	}
+	used := acc.PinnedData + pending
+	var remaining uint64
+	if acc.MaxPinnedData > used {
+		remaining = acc.MaxPinnedData - used
+	}
 	return StorageInfo{
 		Type:             "indexd",
-		RemainingStorage: acc.MaxPinnedData - acc.PinnedData,
+		RemainingStorage: remaining,
 		UsedStorage:      acc.PinnedData,
 		MinShards:        int(ic.dataShards),
 		TotalShards:      int(ic.parityShards + ic.dataShards),
@@ -991,6 +1002,9 @@ func (ic *IndexdClient) ReadVersion(ctx context.Context, acc stores.Account, pat
 // RestoreVersion implements client.Versioner. The restore is a replacement of
 // the file, so the slabs it releases are unpinned as after any other.
 func (ic *IndexdClient) RestoreVersion(ctx context.Context, acc stores.Account, path string, id uint64) error {
+	if err := ic.refuseRestricted(ctx); err != nil {
+		return err
+	}
 	pa, err := ic.db.PathAccess(acc, ic.share, path)
 	if err != nil {
 		return err
@@ -1041,6 +1055,9 @@ func (ic *IndexdClient) uploader(id string) stores.Account {
 // KeepVersion implements client.Versioner. Keeping a version takes the right
 // to write the file.
 func (ic *IndexdClient) KeepVersion(ctx context.Context, acc stores.Account, path string, id uint64, keep bool) error {
+	if err := ic.refuseRestricted(ctx); err != nil {
+		return err
+	}
 	pa, err := ic.db.PathAccess(acc, ic.share, path)
 	if err != nil {
 		return err
@@ -1241,15 +1258,19 @@ func (ic *IndexdClient) Write(ctx context.Context, r io.Reader, path string, upl
 		return
 	}
 
+	if err := ic.refuseRestricted(ctx); err != nil {
+		return "", err
+	}
+	// A quota used up, the buffers counted, takes nothing more; what fits is accepted whole.
+	if st, err := ic.Storage(ctx); err == nil && st.RemainingStorage == 0 {
+		return "", ErrQuotaFull
+	}
 	buf, err := io.ReadAll(r)
 	if err != nil {
 		return "", fmt.Errorf("couldn't read data: %v", err)
 	}
 	if uint64(len(buf)) != length {
 		return "", fmt.Errorf("short read: expected %d bytes, got %d", length, len(buf))
-	}
-	if err := ic.refuseRestricted(ctx); err != nil {
-		return "", err
 	}
 
 	if ic.backlog != nil {
@@ -1365,6 +1386,9 @@ func (ic *IndexdClient) MarkRestored(ctx context.Context, path string, ids []uin
 // EmptyFile implements client.Versioner. The contents go the way a deleted
 // file's do, with what only they held unpinned, and the versions stay.
 func (ic *IndexdClient) EmptyFile(ctx context.Context, acc stores.Account, path string, deliberate bool) error {
+	if err := ic.refuseRestricted(ctx); err != nil {
+		return err
+	}
 	touched := ic.slabsOf(path, false)
 	slabs, err := ic.db.EmptyFile(acc, ic.share, path, deliberate)
 	if err != nil {
@@ -1386,6 +1410,9 @@ func (ic *IndexdClient) EmptyFile(ctx context.Context, acc stores.Account, path 
 // non-private so that all workgroup members can see files placed inside it, and it inherits
 // the read-only flag of that public folder.
 func (ic *IndexdClient) MakeDirectory(ctx context.Context, acc stores.Account, path string) error {
+	if err := ic.refuseRestricted(ctx); err != nil {
+		return err
+	}
 	private, readOnly := true, false
 	if u, err := uuid.Parse(acc.Workgroup); err == nil {
 		if wg, err := ic.db.FindWorkgroup(u); err == nil {
@@ -1405,6 +1432,9 @@ func (ic *IndexdClient) MakeDirectory(ctx context.Context, acc stores.Account, p
 // Rename renames a file or a directory. What was renamed over goes, and the
 // slabs only it referenced are unpinned.
 func (ic *IndexdClient) Rename(ctx context.Context, acc stores.Account, oldName, newName string, isDir, force bool) error {
+	if err := ic.refuseRestricted(ctx); err != nil {
+		return err
+	}
 	var slabs []types.Hash256
 	var err error
 	if isDir {
@@ -1862,10 +1892,15 @@ func (ic *IndexdClient) park(jobs []stores.UploadJob, cause error) {
 }
 
 // unparkIfRoom puts the parked jobs back in the queue once the indexer reports
-// room again, so that a renter who freed space or upgraded sees them stored.
+// room for all of them, so that a renter who freed space or upgraded sees them
+// stored, and nothing is uploaded only to be refused and parked again.
 func (ic *IndexdClient) unparkIfRoom(ctx context.Context) {
-	st, err := ic.queryStorage(ctx)
-	if err != nil || st.RemainingStorage == 0 {
+	parked, err := ic.db.ParkedBytes(ic.share, ic.workgroup)
+	if err != nil || parked == 0 {
+		return
+	}
+	acc, err := ic.backend.Account(ctx)
+	if err != nil || acc.MaxPinnedData < acc.PinnedData+parked {
 		return
 	}
 	n, err := ic.db.UnparkUploadJobs(ic.share, ic.workgroup)

@@ -84,6 +84,27 @@ func TestDAVUploadRefusedByQuota(t *testing.T) {
 	}
 }
 
+// TestFolderRefusedWhenRestricted verifies that a folder or a move the backend
+// refuses for a restricted renter answers 507 over the file API and WebDAV alike.
+func TestFolderRefusedWhenRestricted(t *testing.T) {
+	mc := managedClient()
+	mc.mkdirErr, mc.renameErr = client.ErrRestricted, client.ErrRestricted
+	h, w := loggedIn(t, &mockStore{}, &mockServer{client: mc}, "alice", "hunter2")
+	if r := manage(h, w, http.MethodPost, "folder?path=/new"); r.Code != http.StatusInsufficientStorage {
+		t.Errorf("a folder while restricted: want %d, got %d (%s)", http.StatusInsufficientStorage, r.Code, r.Body.String())
+	}
+	if r := manage(h, w, http.MethodPost, "rename?path=/readme.txt&to=/x.txt"); r.Code != http.StatusInsufficientStorage {
+		t.Errorf("a move while restricted: want %d, got %d (%s)", http.StatusInsufficientStorage, r.Code, r.Body.String())
+	}
+	dav := New(&mockStore{}, &mockServer{client: mc}).DAV()
+	if r := davBody(dav, "MKCOL", "/dav/docs/Projects/2026", nil, nil); r.Code != http.StatusInsufficientStorage {
+		t.Errorf("MKCOL while restricted: want %d, got %d (%s)", http.StatusInsufficientStorage, r.Code, r.Body.String())
+	}
+	if r := davBody(dav, "MOVE", "/dav/docs/readme.txt", nil, map[string]string{"Destination": "/dav/docs/x.txt"}); r.Code != http.StatusInsufficientStorage {
+		t.Errorf("MOVE while restricted: want %d, got %d (%s)", http.StatusInsufficientStorage, r.Code, r.Body.String())
+	}
+}
+
 // TestUploadRefusedWhenRestricted verifies the 507 for a restricted renter on the
 // file API and over WebDAV, before the body is read and for a write refused midway.
 func TestUploadRefusedWhenRestricted(t *testing.T) {

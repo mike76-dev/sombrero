@@ -92,7 +92,8 @@ type davStatus struct {
 }
 
 func (d *davStatus) WriteHeader(code int) {
-	if code == http.StatusMethodNotAllowed {
+	// A failed MKCOL is a 405 to the library, a failed MOVE a 403.
+	if code == http.StatusMethodNotAllowed || code == http.StatusForbidden {
 		if f := refusedStore(d.outcome.err); f != nil {
 			d.rewrote = true
 			d.ResponseWriter.WriteHeader(f.code)
@@ -229,6 +230,17 @@ func (fs davFS) Mkdir(ctx context.Context, name string, _ os.FileMode) error {
 	case errors.Is(err, stores.ErrAccessDenied):
 		return os.ErrPermission
 	}
+	return noteRefusal(ctx, err)
+}
+
+// noteRefusal carries a write the backend refused out to the request, which
+// answers it as what it is rather than with the library's status.
+func noteRefusal(ctx context.Context, err error) error {
+	if refusedStore(err) != nil {
+		if o, ok := ctx.Value(davOutcome{}).(*davOutcome); ok {
+			o.err = err
+		}
+	}
 	return err
 }
 
@@ -287,7 +299,7 @@ func (fs davFS) Rename(ctx context.Context, oldName, newName string) error {
 	case errors.Is(err, stores.ErrDirectoryExists):
 		return os.ErrExist
 	}
-	return err
+	return noteRefusal(ctx, err)
 }
 
 // placeOf is the place a path names on its share, whether or not anything is

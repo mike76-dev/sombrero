@@ -13,6 +13,10 @@ import (
 // ErrBacklogFull fails a write that waited too long for the upload backlog to drain.
 var ErrBacklogFull = errors.New("too much data is waiting to be uploaded")
 
+// ErrQuotaFull fails a write once the account's quota is used up, the data
+// waiting in the buffers counted.
+var ErrQuotaFull = errors.New("the storage quota is used up")
+
 // errClosing fails a write that was waiting for room when the client closed.
 var errClosing = errors.New("the client is closing")
 

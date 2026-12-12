@@ -42,6 +42,12 @@ func TestParkedUploadJobs(t *testing.T) {
 	if n := pendingJobs(t, db); n != 1 {
 		t.Errorf("want the parked piece still queued, got %d", n)
 	}
+	if parked, err := db.ParkedBytes(share, wg); err != nil || parked != 100 {
+		t.Errorf("ParkedBytes: want the big file's 100, got %d, %v", parked, err)
+	}
+	if buffered, _, err := db.BufferUsage(); err != nil || buffered != 10 {
+		t.Errorf("BufferUsage: want the parked piece left out, got %d, %v", buffered, err)
+	}
 
 	objects, err := db.ListObjects(acc, share, "/")
 	if err != nil || len(objects) != 2 {

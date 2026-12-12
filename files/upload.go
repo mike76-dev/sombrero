@@ -100,6 +100,9 @@ var backlogFull = &failure{http.StatusInsufficientStorage, "too much data is wai
 // writesRestricted is the answer to a write of a renter held to reading.
 var writesRestricted = &failure{http.StatusInsufficientStorage, "insufficient storage: the subscription is restricted to reading until its open invoice is settled"}
 
+// quotaFull is the answer to a write once the account's quota is used up.
+var quotaFull = &failure{http.StatusInsufficientStorage, "insufficient storage: the storage quota is used up"}
+
 // refusedStore is the failure a write the backend refused is answered with,
 // or nil for a failure of any other kind.
 func refusedStore(err error) *failure {
@@ -108,6 +111,8 @@ func refusedStore(err error) *failure {
 		return backlogFull
 	case errors.Is(err, client.ErrRestricted):
 		return writesRestricted
+	case errors.Is(err, client.ErrQuotaFull):
+		return quotaFull
 	}
 	return nil
 }

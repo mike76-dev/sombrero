@@ -1102,12 +1102,41 @@ func (db *Database) UnparkUploadJobs(share string, workgroup int) (n int, err er
 	return
 }
 
-// BufferUsage returns how much data all shares keep buffered, and how much disk
-// the buffers table takes, which also counts dead rows not yet vacuumed.
+// ParkedBytes returns how much data of the share and workgroup waits parked,
+// which the indexer refused for want of room.
+func (db *Database) ParkedBytes(share string, workgroup int) (bytes uint64, err error) {
+	err = db.txn(func(ctx context.Context, tx pgx.Tx) error {
+		const query = `
+			SELECT COALESCE(SUM(m.data_length), 0)
+			FROM upload_jobs uj
+			JOIN metadata m ON m.id = uj.metadata_id
+			JOIN objects o ON o.id = m.object_id
+			WHERE uj.parked_at IS NOT NULL
+				AND o.share_name = $1
+				AND o.workgroup = $2
+		`
+
+		var total int64
+		if err := tx.QueryRow(ctx, query, share, workgroup).Scan(&total); err != nil {
+			return fmt.Errorf("failed to measure the parked data: %w", err)
+		}
+		bytes = uint64(total)
+		return nil
+	})
+	return
+}
+
+// BufferUsage returns how much data all shares keep buffered on its way up, the
+// parked pieces left out since nothing drains them, and how much disk the
+// buffers table takes, which also counts dead rows not yet vacuumed.
 func (db *Database) BufferUsage() (buffered, onDisk uint64, err error) {
 	err = db.txn(func(ctx context.Context, tx pgx.Tx) error {
 		const query = `
-			SELECT COALESCE(SUM(octet_length(data)), 0), pg_total_relation_size('buffers')
+			SELECT GREATEST(COALESCE(SUM(octet_length(data)), 0) - (
+				SELECT COALESCE(SUM(m.data_length), 0)
+				FROM upload_jobs uj JOIN metadata m ON m.id = uj.metadata_id
+				WHERE uj.parked_at IS NOT NULL AND m.buffer_id IS NOT NULL
+			), 0), pg_total_relation_size('buffers')
 			FROM buffers
 		`
 
