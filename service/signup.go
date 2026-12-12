@@ -18,6 +18,9 @@ var (
 	ErrSignupClosed = errors.New("the signup is closed")
 	// ErrHandleTaken is returned for a handle that is reserved or in use.
 	ErrHandleTaken = errors.New("this handle is taken")
+	// ErrSignupTaken is what a signup is told when the handle or the address is in
+	// use, without saying which, so that the addresses registered stay unknown.
+	ErrSignupTaken = errors.New("the handle or the e-mail address is already in use")
 )
 
 // ValidationError says what is wrong with a signup or a password; its text is for the renter.
@@ -103,7 +106,9 @@ func (s *Service) Signup(ctx context.Context, req SignupRequest) (stores.Renter,
 	if !req.AcceptTerms {
 		return stores.Renter{}, ValidationError("the terms have to be accepted")
 	}
-	if err := s.checkHandle(req.Handle); err != nil {
+	if err := s.checkHandle(req.Handle); errors.Is(err, ErrHandleTaken) {
+		return stores.Renter{}, ErrSignupTaken
+	} else if err != nil {
 		return stores.Renter{}, err
 	}
 
@@ -112,7 +117,9 @@ func (s *Service) Signup(ctx context.Context, req SignupRequest) (stores.Renter,
 		BillingName: req.BillingName, BillingAddress: req.BillingAddress, Country: req.Country, TaxID: req.TaxID,
 		TermsVersion: s.cfg.TermsVersion, TermsAcceptedAt: time.Now(),
 	}, req.Password)
-	if err != nil {
+	if errors.Is(err, stores.ErrRenterExists) {
+		return stores.Renter{}, ErrSignupTaken
+	} else if err != nil {
 		return stores.Renter{}, err
 	}
 	log.Printf("Service: renter %s signed up for the plan %s", r.Handle, r.Plan)

@@ -140,6 +140,9 @@ func expire(ctx context.Context, db *stores.Database, s *server, versionAge, act
 		if _, err := db.ExpireLinks(); err != nil {
 			log.Printf("failed to expire the links: %v", err)
 		}
+		if _, err := db.DropUnverifiedRenters(); err != nil {
+			log.Printf("failed to drop the unverified renters: %v", err)
+		}
 		if _, err := db.ExpireRenterTokens(); err != nil {
 			log.Printf("failed to expire the renter tokens: %v", err)
 		}

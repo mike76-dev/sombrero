@@ -83,6 +83,17 @@ func (s *Service) billRenter(ctx context.Context, r stores.Renter, now time.Time
 			return err
 		}
 	}
+	if r.Status == stores.RenterAwaitingPayment && !anyInvoice(invoices) {
+		// The first invoice the verification failed to issue is issued here instead.
+		inv, err := s.issueInvoice(ctx, r, nextPeriodStart(invoices, now), now)
+		if err != nil {
+			return err
+		}
+		if err := s.sendInvoice(ctx, r, inv); err != nil {
+			log.Printf("Billing: failed to mail the invoice %s to %s: %v", inv.Number, r.Handle, err)
+		}
+		return nil
+	}
 	if r.Status != stores.RenterActive && r.Status != stores.RenterPastDue {
 		return nil
 	}
@@ -115,7 +126,7 @@ func (s *Service) billRenter(ctx context.Context, r stores.Renter, now time.Time
 // at the lower plan has begun. A move the renter has outgrown by the operator's
 // hand is dropped, with the invoice standing as issued.
 func (s *Service) movePlan(ctx context.Context, r stores.Renter, invoices []stores.Invoice, now time.Time) (stores.Renter, error) {
-	start, issued := planStart(invoices, r.NextPlan)
+	start, issued := planStart(invoices, r.NextPlan, r.Plan)
 	if !issued || now.Before(start) {
 		return r, nil
 	}
@@ -131,11 +142,27 @@ func (s *Service) movePlan(ctx context.Context, r stores.Renter, invoices []stor
 	return moved, nil
 }
 
-// planStart is the first day invoiced at the plan, where an invoice for it stands.
-func planStart(invoices []stores.Invoice, plan string) (time.Time, bool) {
-	var start time.Time
+// anyInvoice reports whether an invoice stands that is not void.
+func anyInvoice(invoices []stores.Invoice) bool {
 	for _, inv := range invoices {
-		if inv.Plan == plan && inv.Status != stores.InvoiceVoid && (start.IsZero() || inv.PeriodStart.Before(start)) {
+		if inv.Status != stores.InvoiceVoid {
+			return true
+		}
+	}
+	return false
+}
+
+// planStart is the first day invoiced at the plan after the days invoiced at the
+// current one, where such an invoice stands; an earlier stay on the plan does not count.
+func planStart(invoices []stores.Invoice, plan, current string) (time.Time, bool) {
+	var covered, start time.Time
+	for _, inv := range invoices {
+		if inv.Plan == current && inv.Status != stores.InvoiceVoid && inv.PeriodEnd.After(covered) {
+			covered = inv.PeriodEnd
+		}
+	}
+	for _, inv := range invoices {
+		if inv.Plan == plan && inv.Status != stores.InvoiceVoid && !inv.PeriodStart.Before(covered) && (start.IsZero() || inv.PeriodStart.Before(start)) {
 			start = inv.PeriodStart
 		}
 	}
@@ -313,6 +340,11 @@ func (s *Service) issue(ctx context.Context, r stores.Renter, plan stores.Plan, 
 // PayInvoice settles the invoice by the method with the reference, and brings
 // the renter back to active where nothing else is overdue.
 func (s *Service) PayInvoice(ctx context.Context, id int, via stores.PaymentMethod, reference string, now time.Time) (stores.Invoice, error) {
+	if via == stores.PaidManual {
+		if err := s.notPending(id); err != nil {
+			return stores.Invoice{}, err
+		}
+	}
 	if err := s.store.MarkInvoicePaid(id, via, reference, now); err != nil {
 		return stores.Invoice{}, err
 	}
@@ -324,8 +356,12 @@ func (s *Service) PayInvoice(ctx context.Context, id int, via stores.PaymentMeth
 }
 
 // VoidInvoice cancels the invoice, which gives the renter back the credit it
-// took, and moves the renter as the rest of their invoices call for.
+// took and what was paid towards it in Siacoin, and moves the renter as the
+// rest of their invoices call for.
 func (s *Service) VoidInvoice(ctx context.Context, id int, now time.Time) error {
+	if err := s.notPending(id); err != nil {
+		return err
+	}
 	inv, err := s.store.Invoice(id)
 	if err != nil {
 		return err
@@ -333,7 +369,37 @@ func (s *Service) VoidInvoice(ctx context.Context, id int, now time.Time) error 
 	if err := s.store.VoidInvoice(id); err != nil {
 		return err
 	}
+	outputs, err := s.store.InvoiceOutputs(id)
+	if err != nil {
+		return err
+	}
+	for _, e := range outputs {
+		if e.State == stores.LedgerPending || e.Credit != 0 {
+			continue
+		}
+		e.Invoice, e.Credit = 0, e.FiatValue
+		if err := s.store.SaveOutput(e); err != nil {
+			return err
+		}
+		if err := s.store.AddCredit(e.Renter, e.FiatValue); err != nil {
+			return err
+		}
+		log.Printf("Billing: the output %s paid towards the voided invoice %s is credit now", e.OutputID, inv.Number)
+	}
 	return s.reconcileRenter(ctx, inv.Renter, now)
+}
+
+// notPending refuses to settle or cancel an invoice by hand while an online
+// payment for it awaits the bank's answer.
+func (s *Service) notPending(id int) error {
+	inv, err := s.store.Invoice(id)
+	if err != nil {
+		return err
+	}
+	if inv.Pending != "" {
+		return ValidationError("a payment for the invoice is being processed")
+	}
+	return nil
 }
 
 // reconcileRenter is reconcile for the renter with the ID, read afresh.

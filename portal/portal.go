@@ -757,7 +757,7 @@ func (h *Handler) writeServiceError(w http.ResponseWriter, err error) {
 		writeError(w, err.Error(), http.StatusForbidden)
 	case errors.Is(err, stores.ErrNotFound), errors.Is(err, stores.ErrAccountNotFound):
 		writeError(w, "not found", http.StatusNotFound)
-	case errors.Is(err, service.ErrHandleTaken), errors.Is(err, stores.ErrRenterExists),
+	case errors.Is(err, service.ErrHandleTaken), errors.Is(err, service.ErrSignupTaken), errors.Is(err, stores.ErrRenterExists),
 		errors.Is(err, service.ErrWorkgroupLimit), errors.Is(err, service.ErrMemberLimit),
 		errors.Is(err, service.ErrPlanTooSmall), errors.Is(err, service.ErrPlanChangeFixed),
 		errors.Is(err, stores.ErrWorkgroupExists), errors.Is(err, stores.ErrAccountExists):

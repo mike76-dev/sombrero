@@ -154,3 +154,42 @@ func TestUsage(t *testing.T) {
 		t.Errorf("want the pinned data against the quota, got %+v, %v", u, err)
 	}
 }
+
+// TestUpgradeProRata verifies that the difference is spread over the days of
+// the period itself, which a period starting late in a month does not have 30 of.
+func TestUpgradeProRata(t *testing.T) {
+	s, db, _, _, r := newService(t)
+	s.SetMailer(&recordingMailer{})
+	ctx := context.Background()
+	r = activeRenter(t, s, db, r, at("2026-01-31T10:00:00Z"))
+
+	// The period runs from January 31 to March 3: 31 days, 30 of them left on February 1.
+	_, inv, err := s.RequestPlanChange(ctx, r, "team", at("2026-02-01T09:00:00Z"))
+	if err != nil || inv.Net != 2000*30/31 || !inv.PeriodEnd.Equal(at("2026-03-03T00:00:00Z")) {
+		t.Errorf("want the difference over 30 of 31 days, got %+v, %v", inv, err)
+	}
+}
+
+// TestDowngradeAfterUpgrade verifies that a move back to a plan held earlier in
+// the period waits for the period's end like any other, and can be cancelled.
+func TestDowngradeAfterUpgrade(t *testing.T) {
+	s, db, _, _, r := newService(t)
+	s.SetMailer(&recordingMailer{})
+	ctx := context.Background()
+	r = activeRenter(t, s, db, r, at("2026-03-01T10:00:00Z"))
+	if r, _, _ = s.RequestPlanChange(ctx, r, "team", at("2026-03-10T09:00:00Z")); r.Plan != "team" {
+		t.Fatalf("want the team plan at once, got %+v", r)
+	}
+	if r, _, _ = s.RequestPlanChange(ctx, r, "small", at("2026-03-12T09:00:00Z")); r.NextPlan != "small" {
+		t.Fatalf("want the move back pending, got %+v", r)
+	}
+	if err := s.Bill(ctx, at("2026-03-13T09:00:00Z")); err != nil {
+		t.Fatalf("Bill: %v", err)
+	}
+	if r, _ = db.Renter(r.ID); r.Plan != "team" || r.NextPlan != "small" {
+		t.Errorf("want the renter still on the team plan until the period ends, got %+v", r)
+	}
+	if r, _, err := s.RequestPlanChange(ctx, r, "team", at("2026-03-14T09:00:00Z")); err != nil || r.NextPlan != "" {
+		t.Errorf("want the move cancelled, got %+v, %v", r, err)
+	}
+}

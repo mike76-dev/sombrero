@@ -226,10 +226,14 @@ func (s *Service) settle(ctx context.Context, e *stores.LedgerEntry, now time.Ti
 			return err
 		}
 	}
-	if _, err := s.PayInvoice(ctx, target.ID, stores.PaidSiacoin, e.OutputID.String(), now); err != nil {
+	if err := s.store.MarkInvoicePaid(target.ID, stores.PaidSiacoin, e.OutputID.String(), now); err != nil {
 		return err
 	}
 	log.Printf("Watcher: the invoice %s is paid in Siacoin by the output %s", target.Number, e.OutputID)
+	// The payment stands; a provisioning that fails here is tried again by the billing run.
+	if err := s.reconcileRenter(ctx, e.Renter, now); err != nil {
+		log.Printf("Watcher: the renter %d is not moved along yet: %v", e.Renter, err)
+	}
 	return nil
 }
 

@@ -272,6 +272,37 @@ func TestRenterPasswords(t *testing.T) {
 	}
 }
 
+// TestDropUnverifiedRenters verifies that a signup whose verification lapsed is
+// dropped, while one with a live token and a renter made by hand stay.
+func TestDropUnverifiedRenters(t *testing.T) {
+	db := NewTestStore(t, context.Background())
+	defer db.Close()
+	addPlan(t, db, "small", 900)
+	lapsed := addRenter(t, db, "lapsed@example.com", "lapsed", "small")
+	live := addRenter(t, db, "live@example.com", "live", "small")
+	byHand := addRenter(t, db, "byhand@example.com", "byhand", "small")
+	if _, err := db.CreateRenterToken(lapsed.ID, TokenVerify, -time.Minute); err != nil {
+		t.Fatalf("CreateRenterToken: %v", err)
+	}
+	if _, err := db.CreateRenterToken(live.ID, TokenVerify, -time.Minute); err != nil {
+		t.Fatalf("CreateRenterToken: %v", err)
+	}
+	if _, err := db.CreateRenterToken(live.ID, TokenVerify, time.Hour); err != nil {
+		t.Fatalf("CreateRenterToken: %v", err)
+	}
+	if dropped, err := db.DropUnverifiedRenters(); err != nil || dropped != 1 {
+		t.Fatalf("DropUnverifiedRenters: want one dropped, got %d, %v", dropped, err)
+	}
+	if _, err := db.Renter(lapsed.ID); !errors.Is(err, ErrNotFound) {
+		t.Errorf("want the lapsed signup gone, got %v", err)
+	}
+	for _, kept := range []Renter{live, byHand} {
+		if _, err := db.Renter(kept.ID); err != nil {
+			t.Errorf("want %s kept, got %v", kept.Handle, err)
+		}
+	}
+}
+
 // TestRenterTokens verifies that a token is consumed once, for its purpose only,
 // before it expires, and that expiry sweeps the old ones.
 func TestRenterTokens(t *testing.T) {

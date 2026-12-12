@@ -187,7 +187,7 @@ function InvoicesTable({
       </thead>
       <tbody>
         {invoices.map((inv) => {
-          const unpaid = inv.status === 'open' || inv.status === 'overdue'
+          const unpaid = (inv.status === 'open' || inv.status === 'overdue') && !inv.pendingReference
           return (
             <tr key={inv.id}>
               <td className="mono">{inv.number || 'draft'}</td>
@@ -198,6 +198,7 @@ function InvoicesTable({
               <td>
                 {inv.status}
                 {inv.status === 'paid' && inv.paidVia && <span className="muted"> ({inv.paidVia})</span>}
+                {inv.pendingReference && inv.status !== 'paid' && <span className="muted"> (payment being processed)</span>}
               </td>
               <td>{inv.dueAt ? formatDate(inv.dueAt) : ''}</td>
               <td>

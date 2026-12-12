@@ -77,11 +77,11 @@ func TestSignup(t *testing.T) {
 		"no country":         {with(func(r *SignupRequest) { r.Country = "" }), ve},
 		"terms not accepted": {with(func(r *SignupRequest) { r.AcceptTerms = false }), ve},
 		"a malformed handle": {with(func(r *SignupRequest) { r.Handle = "a b" }), stores.ErrInvalidHandle},
-		"a reserved handle":  {with(func(r *SignupRequest) { r.Handle = "admin" }), ErrHandleTaken},
-		"the share's name":   {with(func(r *SignupRequest) { r.Handle = "shared" }), ErrHandleTaken},
-		"another renter's":   {with(func(r *SignupRequest) { r.Handle = "acme" }), ErrHandleTaken},
-		"a workgroup's name": {with(func(r *SignupRequest) { r.Handle = "taken" }), ErrHandleTaken},
-		"another's address":  {with(func(r *SignupRequest) { r.Email = "alice@example.com" }), stores.ErrRenterExists},
+		"a reserved handle":  {with(func(r *SignupRequest) { r.Handle = "admin" }), ErrSignupTaken},
+		"the share's name":   {with(func(r *SignupRequest) { r.Handle = "shared" }), ErrSignupTaken},
+		"another renter's":   {with(func(r *SignupRequest) { r.Handle = "acme" }), ErrSignupTaken},
+		"a workgroup's name": {with(func(r *SignupRequest) { r.Handle = "taken" }), ErrSignupTaken},
+		"another's address":  {with(func(r *SignupRequest) { r.Email = "alice@example.com" }), ErrSignupTaken},
 	} {
 		_, err := s.Signup(ctx, tt.req)
 		if _, isValidation := tt.want.(ValidationError); isValidation {
@@ -225,6 +225,30 @@ func TestProvisionOnPayment(t *testing.T) {
 	}
 	if wgs, _ := db.RenterWorkgroups(r.ID); len(wgs) != 1 {
 		t.Errorf("want still one workgroup, got %d", len(wgs))
+	}
+}
+
+// TestFirstInvoiceRetry verifies that a renter awaiting payment without an
+// invoice, which a failed issue at the verification leaves, gets one from the billing run.
+func TestFirstInvoiceRetry(t *testing.T) {
+	s, db, _, _, r := newService(t)
+	mailer := &recordingMailer{}
+	s.SetMailer(mailer)
+	ctx := context.Background()
+	if err := db.SetRenterStatus(r.ID, stores.RenterAwaitingPayment); err != nil {
+		t.Fatalf("SetRenterStatus: %v", err)
+	}
+	for range 2 {
+		if err := s.Bill(ctx, at("2026-03-10T12:00:00Z")); err != nil {
+			t.Fatalf("Bill: %v", err)
+		}
+	}
+	invoices, _ := db.Invoices(r.ID)
+	if len(invoices) != 1 || invoices[0].Status != stores.InvoiceOpen || !invoices[0].PeriodStart.Equal(at("2026-03-10T00:00:00Z")) {
+		t.Fatalf("want the first invoice issued once, got %+v", invoices)
+	}
+	if len(mailer.sent) != 1 || !strings.Contains(mailer.sent[0].Subject, invoices[0].Number) {
+		t.Errorf("want the invoice mailed, got %+v", mailer.sent)
 	}
 }
 

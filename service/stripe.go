@@ -75,6 +75,8 @@ type IntentParams struct {
 type Intent struct {
 	ID            string `json:"id"`
 	Status        string `json:"status"`
+	Amount        int64  `json:"amount"`
+	Currency      string `json:"currency"`
 	PaymentMethod string `json:"payment_method"`
 	Customer      string `json:"customer"`
 	Metadata      struct {
@@ -439,7 +441,7 @@ func (s *Service) chargeMethod(ctx context.Context, r stores.Renter, inv stores.
 	}
 	switch intent.Status {
 	case "succeeded":
-		return s.settleStripe(ctx, inv.Number, intent.ID, now)
+		return s.settleStripe(ctx, inv.Number, intent, now)
 	case "processing":
 		// A direct debit is confirmed by the bank days later; the event settles it then.
 		log.Printf("Service: the payment %s for %s is being processed", intent.ID, inv.Number)
@@ -460,18 +462,27 @@ func (s *Service) sendChargeFailed(ctx context.Context, r stores.Renter, inv sto
 	return s.mailer.Send(ctx, Message{To: r.Email, Subject: "Payment of invoice " + inv.Number, Body: body})
 }
 
-// settleStripe marks the invoice with the number paid by the intent; one paid already is left as it is.
-func (s *Service) settleStripe(ctx context.Context, number, intent string, now time.Time) error {
+// settleStripe marks the invoice with the number paid by the intent. One settled
+// by other means meanwhile keeps the amount as credit, since Stripe has taken it.
+func (s *Service) settleStripe(ctx context.Context, number string, intent Intent, now time.Time) error {
 	inv, err := s.store.InvoiceByNumber(number)
 	if err != nil {
-		return fmt.Errorf("the invoice %s of the payment %s: %w", number, intent, err)
+		return fmt.Errorf("the invoice %s of the payment %s: %w", number, intent.ID, err)
 	}
-	if _, err := s.PayInvoice(ctx, inv.ID, stores.PaidStripe, intent, now); errors.Is(err, stores.ErrInvoiceState) {
-		return nil
+	if _, err := s.PayInvoice(ctx, inv.ID, stores.PaidStripe, intent.ID, now); errors.Is(err, stores.ErrInvoiceState) {
+		if inv.PaidReference == intent.ID || intent.Amount <= 0 {
+			return nil
+		}
+		if !strings.EqualFold(intent.Currency, inv.Currency) {
+			log.Printf("Service: the payment %s of %d %s for the settled invoice %s awaits the operator", intent.ID, intent.Amount, intent.Currency, number)
+			return nil
+		}
+		log.Printf("Service: the invoice %s was settled before the payment %s arrived; %s credited", number, intent.ID, money(intent.Amount, inv.Currency))
+		return s.store.AddCredit(inv.Renter, intent.Amount)
 	} else if err != nil {
 		return err
 	}
-	log.Printf("Service: the invoice %s is paid online, payment %s", number, intent)
+	log.Printf("Service: the invoice %s is paid online, payment %s", number, intent.ID)
 	return nil
 }
 
@@ -486,6 +497,8 @@ func (s *Service) HandleStripeEvent(ctx context.Context, ev StripeEvent, now tim
 			Customer      string `json:"customer"`
 			PaymentIntent string `json:"payment_intent"`
 			PaymentStatus string `json:"payment_status"`
+			AmountTotal   int64  `json:"amount_total"`
+			Currency      string `json:"currency"`
 			Metadata      struct {
 				Invoice string `json:"invoice"`
 			} `json:"metadata"`
@@ -504,7 +517,7 @@ func (s *Service) HandleStripeEvent(ctx context.Context, ev StripeEvent, now tim
 			log.Printf("Service: failed to store the payment method of the payment %s: %v", session.PaymentIntent, err)
 		}
 		if session.PaymentStatus == "paid" {
-			return s.settleStripe(ctx, inv.Number, session.PaymentIntent, now)
+			return s.settleStripe(ctx, inv.Number, Intent{ID: session.PaymentIntent, Amount: session.AmountTotal, Currency: session.Currency}, now)
 		}
 		// A direct debit leaves the session unpaid until the bank confirms it.
 		log.Printf("Service: the payment %s for %s is being processed", session.PaymentIntent, inv.Number)
@@ -518,7 +531,7 @@ func (s *Service) HandleStripeEvent(ctx context.Context, ev StripeEvent, now tim
 			return nil
 		}
 		if ev.Type == "payment_intent.succeeded" {
-			return s.settleStripe(ctx, intent.Metadata.Invoice, intent.ID, now)
+			return s.settleStripe(ctx, intent.Metadata.Invoice, intent, now)
 		}
 		inv, err := s.store.InvoiceByNumber(intent.Metadata.Invoice)
 		if err != nil {

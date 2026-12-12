@@ -574,6 +574,26 @@ func (db *Database) ConsumeRenterToken(token string, purpose TokenPurpose) (r Re
 	return
 }
 
+// DropUnverifiedRenters deletes the pending renters whose verification token has
+// lapsed without a live one replacing it, so that the address is free again; run
+// before the tokens are expired, since the lapsed token is the mark of a signup.
+func (db *Database) DropUnverifiedRenters() (dropped int, err error) {
+	err = db.txn(func(ctx context.Context, tx pgx.Tx) error {
+		const query = `
+			DELETE FROM renters r WHERE r.status = $1 AND r.email_verified_at IS NULL
+				AND EXISTS (SELECT 1 FROM renter_tokens t WHERE t.renter = r.id AND t.purpose = $2 AND t.expires_at <= NOW())
+				AND NOT EXISTS (SELECT 1 FROM renter_tokens t WHERE t.renter = r.id AND t.expires_at > NOW())
+		`
+		tag, err := tx.Exec(ctx, query, RenterPending, TokenVerify)
+		if err != nil {
+			return fmt.Errorf("failed to drop the unverified renters: %w", err)
+		}
+		dropped = int(tag.RowsAffected())
+		return nil
+	})
+	return
+}
+
 // ExpireRenterTokens drops the tokens past their time, and returns how many went.
 func (db *Database) ExpireRenterTokens() (dropped int, err error) {
 	err = db.txn(func(ctx context.Context, tx pgx.Tx) error {

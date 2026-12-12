@@ -40,7 +40,7 @@ func (s *Service) RequestPlanChange(ctx context.Context, r stores.Renter, plan s
 		return r, stores.Invoice{}, err
 	}
 	if r.NextPlan != "" {
-		if _, issued := planStart(invoices, r.NextPlan); issued {
+		if _, issued := planStart(invoices, r.NextPlan, r.Plan); issued {
 			return r, stores.Invoice{}, ErrPlanChangeFixed
 		}
 	}
@@ -78,17 +78,18 @@ func (s *Service) RequestPlanChange(ctx context.Context, r stores.Renter, plan s
 func (s *Service) upgradeInvoice(ctx context.Context, r stores.Renter, from, to stores.Plan, invoices []stores.Invoice, now time.Time) (stores.Invoice, error) {
 	y, m, d := now.UTC().Date()
 	today := time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
-	var end time.Time
+	var start, end time.Time
 	for _, inv := range invoices {
-		if inv.Status != stores.InvoiceVoid && !today.Before(inv.PeriodStart) && today.Before(inv.PeriodEnd) {
-			end = inv.PeriodEnd
+		// The monthly invoice is the one starting first; an earlier upgrade's starts later in the period.
+		if inv.Status != stores.InvoiceVoid && !today.Before(inv.PeriodStart) && today.Before(inv.PeriodEnd) && (start.IsZero() || inv.PeriodStart.Before(start)) {
+			start, end = inv.PeriodStart, inv.PeriodEnd
 		}
 	}
 	if end.IsZero() {
 		return stores.Invoice{}, nil
 	}
 	days := func(from, to time.Time) int64 { return int64(to.Sub(from).Hours() / 24) }
-	total, left := days(end.AddDate(0, -1, 0), end), days(today, end)
+	total, left := days(start, end), days(today, end)
 	net := (to.Price - from.Price) * left / total
 	if net <= 0 {
 		return stores.Invoice{}, nil

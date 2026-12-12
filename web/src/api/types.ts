@@ -149,6 +149,7 @@ export interface Invoice {
   paidAt?: string
   paidVia?: string
   paidReference?: string
+  pendingReference?: string
 }
 
 export interface RenterDetail extends Renter {

@@ -48,7 +48,7 @@ func (f *fakeStripe) CreatePaymentIntent(_ context.Context, p IntentParams) (Int
 	if status == "" {
 		status = "succeeded"
 	}
-	in := Intent{ID: fmt.Sprintf("pi_%d", len(f.intents)), Status: status, PaymentMethod: p.PaymentMethod, Customer: p.Customer}
+	in := Intent{ID: fmt.Sprintf("pi_%d", len(f.intents)), Status: status, Amount: p.Amount, Currency: p.Currency, PaymentMethod: p.PaymentMethod, Customer: p.Customer}
 	in.Metadata.Invoice = p.Invoice
 	in.LastError.Message = "the card was declined"
 	return in, nil
@@ -113,9 +113,20 @@ func TestStripeCheckout(t *testing.T) {
 		t.Errorf("want the method stored with its label, got %+v", r)
 	}
 	// The intent's own event follows and changes nothing.
-	intent := map[string]any{"id": "pi_checkout", "status": "succeeded", "metadata": map[string]string{"invoice": inv.Number}}
+	intent := map[string]any{"id": "pi_checkout", "status": "succeeded", "amount": 1071, "currency": "eur", "metadata": map[string]string{"invoice": inv.Number}}
 	if err := s.HandleStripeEvent(ctx, event("payment_intent.succeeded", intent), now); err != nil {
 		t.Errorf("the succeeded event after the session: %v", err)
+	}
+	if r, _ = db.Renter(r.ID); r.Credit != 0 {
+		t.Errorf("the session's own intent: want no credit, got %d", r.Credit)
+	}
+	// Another payment for the settled invoice is kept as credit, since Stripe took it.
+	other := map[string]any{"id": "pi_other", "status": "succeeded", "amount": 1071, "currency": "eur", "metadata": map[string]string{"invoice": inv.Number}}
+	if err := s.HandleStripeEvent(ctx, event("payment_intent.succeeded", other), now); err != nil {
+		t.Errorf("a second payment: %v", err)
+	}
+	if r, _ = db.Renter(r.ID); r.Credit != 1071 {
+		t.Errorf("a second payment: want it as credit, got %d", r.Credit)
 	}
 	paid, _ := db.Invoice(inv.ID)
 	if _, err := s.StripeCheckout(ctx, r, paid); err == nil {
@@ -166,6 +177,13 @@ func TestStripeProcessing(t *testing.T) {
 	}
 	if r, _ = db.Renter(r.ID); r.StripeMethod != "pm_pi_debit" || r.StripeLabel != "" {
 		t.Errorf("want the method stored without a label, got %+v", r)
+	}
+	var ve ValidationError
+	if err := s.VoidInvoice(ctx, inv.ID, now); !errors.As(err, &ve) {
+		t.Errorf("voiding while the payment is under way: want a validation error, got %v", err)
+	}
+	if _, err := s.PayInvoice(ctx, inv.ID, stores.PaidManual, "wire", now); !errors.As(err, &ve) {
+		t.Errorf("a manual payment while the payment is under way: want a validation error, got %v", err)
 	}
 	if err := s.Bill(ctx, now.Add(time.Hour)); err != nil || len(fs.intents) != 0 {
 		t.Errorf("want no charge while the payment is under way, got %d charges, %v", len(fs.intents), err)

@@ -349,3 +349,88 @@ func TestHastings(t *testing.T) {
 		t.Errorf("want the conversions to round-trip, got %d", got)
 	}
 }
+
+// TestSiacoinProvisioningFailure verifies that a payment stands when the indexer
+// refuses the provisioning it triggers: the output is matched, nothing is credited
+// twice, and the billing run activates the renter later.
+func TestSiacoinProvisioningFailure(t *testing.T) {
+	s, db, admin, _, r := newService(t)
+	fw := &fakeWallet{}
+	if err := s.SetWallet(fw, wallet.NewSeedPhrase()); err != nil {
+		t.Fatalf("SetWallet: %v", err)
+	}
+	ctx := context.Background()
+	now := at("2026-03-10T12:30:00Z")
+	if err := db.SetRenterStatus(r.ID, stores.RenterAwaitingPayment); err != nil {
+		t.Fatalf("SetRenterStatus: %v", err)
+	}
+	r, _ = db.Renter(r.ID)
+	inv, err := s.IssueNextInvoice(ctx, r, now)
+	if err != nil {
+		t.Fatalf("IssueNextInvoice: %v", err)
+	}
+	q, err := s.QuoteSiacoin(ctx, r, inv, now)
+	if err != nil {
+		t.Fatalf("QuoteSiacoin: %v", err)
+	}
+	address, _ := types.ParseAddress(q.Address)
+
+	admin.fail = errors.New("indexd is down")
+	ev := payment(address, q.Hastings, 10, types.BlockID{10}, 1)
+	fw.events = []wallet.Event{ev}
+	for range 2 {
+		if err := s.watch(ctx, now.Add(time.Minute)); err != nil {
+			t.Fatalf("watch: %v", err)
+		}
+	}
+	if got, _ := db.Invoice(inv.ID); got.Status != stores.InvoicePaid {
+		t.Errorf("want the invoice paid regardless, got %s", got.Status)
+	}
+	if e, _ := db.Output(outputOf(ev)); e.Invoice != inv.ID || e.Credit != 0 {
+		t.Errorf("want the output matched to the invoice without credit, got %+v", e)
+	}
+	if got, _ := db.Renter(r.ID); got.Status != stores.RenterAwaitingPayment || got.Credit != 0 {
+		t.Errorf("want the renter still awaiting the provisioning with no credit, got %+v", got)
+	}
+
+	admin.fail = nil
+	if err := s.Bill(ctx, now.Add(time.Hour)); err != nil {
+		t.Fatalf("Bill: %v", err)
+	}
+	if got, _ := db.Renter(r.ID); got.Status != stores.RenterActive {
+		t.Errorf("want the renter active once the indexer answers, got %s", got.Status)
+	}
+}
+
+// TestVoidPartialPayment verifies that what was paid in Siacoin towards a voided
+// invoice becomes credit, once, and is not matched again.
+func TestVoidPartialPayment(t *testing.T) {
+	s, db, _, fw, r, inv := siacoinService(t)
+	ctx := context.Background()
+	now := at("2026-03-10T12:30:00Z")
+	q, err := s.QuoteSiacoin(ctx, r, inv, now)
+	if err != nil {
+		t.Fatalf("QuoteSiacoin: %v", err)
+	}
+	address, _ := types.ParseAddress(q.Address)
+	short := payment(address, types.Siacoins(1000), 10, types.BlockID{10}, 1) // 400 cents
+	fw.events = []wallet.Event{short}
+	if err := s.watch(ctx, now.Add(time.Minute)); err != nil {
+		t.Fatalf("watch: %v", err)
+	}
+	if err := s.VoidInvoice(ctx, inv.ID, now.Add(time.Hour)); err != nil {
+		t.Fatalf("VoidInvoice: %v", err)
+	}
+	if e, _ := db.Output(outputOf(short)); e.Invoice != 0 || e.Credit != 400 {
+		t.Errorf("want the short payment turned into credit, got %+v", e)
+	}
+	if got, _ := db.Renter(r.ID); got.Credit != 400 {
+		t.Errorf("want 400 of credit on the renter, got %d", got.Credit)
+	}
+	if err := s.watch(ctx, now.Add(2*time.Hour)); err != nil {
+		t.Fatalf("watch: %v", err)
+	}
+	if got, _ := db.Renter(r.ID); got.Credit != 400 {
+		t.Errorf("want the credit given once, got %d", got.Credit)
+	}
+}
