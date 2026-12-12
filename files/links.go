@@ -153,6 +153,11 @@ func (h *Handler) linkHandler(w http.ResponseWriter, req *http.Request, ps httpr
 		writeError(w, "internal error", http.StatusInternalServerError)
 		return
 	}
+	// A link reads as the account that made it, which a suspension has locked out.
+	if h.suspended(l.Account.Workgroup) {
+		writeError(w, "link not found", http.StatusNotFound)
+		return
+	}
 
 	share, err := h.store.GetShare(l.Share)
 	if err != nil {

@@ -297,6 +297,9 @@ $$ LANGUAGE SQL STABLE
 		ALTER TABLE renters ADD COLUMN stripe_method_label TEXT NOT NULL DEFAULT '';
 		ALTER TABLE invoices ADD COLUMN pending_reference TEXT NOT NULL DEFAULT ''
 	`},
+	{name: "mark the status the operator holds a renter at", sql: `
+		ALTER TABLE renters ADD COLUMN held BOOLEAN NOT NULL DEFAULT FALSE
+	`},
 }
 
 // schemaVersion is the version of the schema that init.sql creates.

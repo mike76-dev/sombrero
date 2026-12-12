@@ -222,6 +222,10 @@ func (h *Handler) loginHandler(w http.ResponseWriter, req *http.Request, _ httpr
 		writeError(w, "login failure", http.StatusUnauthorized)
 		return
 	}
+	if h.suspended(wg.UUID.String()) {
+		writeError(w, "the subscription is suspended", http.StatusForbidden)
+		return
+	}
 
 	token := h.startSession(acc, wg)
 	http.SetCookie(w, &http.Cookie{
@@ -287,6 +291,22 @@ func (h *Handler) startSession(acc stores.Account, wg stores.Workgroup) string {
 }
 
 // authenticate returns the session the request's cookie names, if it is still good.
+// suspended reports whether the workgroup's renter is suspended, which refuses
+// its members at every login; a store that cannot say admits them.
+func (h *Handler) suspended(workgroup string) bool {
+	st, ok := h.store.(interface {
+		WorkgroupSuspended(workgroup string) (bool, error)
+	})
+	if !ok {
+		return false
+	}
+	suspended, err := st.WorkgroupSuspended(workgroup)
+	if err != nil {
+		log.Printf("file API: failed to check the renter of %s: %v", workgroup, err)
+	}
+	return err == nil && suspended
+}
+
 func (h *Handler) authenticate(req *http.Request) (session, bool) {
 	c, err := req.Cookie(sessionCookie)
 	if err != nil {

@@ -179,6 +179,9 @@ func (s *Service) reconcile(ctx context.Context, r stores.Renter, invoices []sto
 	default:
 		return r, nil
 	}
+	if r.Held {
+		return r, nil
+	}
 	var oldest time.Time
 	for _, inv := range invoices {
 		if inv.Status == stores.InvoiceOverdue && (oldest.IsZero() || inv.DueAt.Before(oldest)) {
@@ -237,8 +240,11 @@ func (s *Service) SetRenterStatus(ctx context.Context, r stores.Renter, status s
 			return err
 		}
 	}
-	_, err := s.setStatus(ctx, r, status)
-	return err
+	if _, err := s.setStatus(ctx, r, status); err != nil {
+		return err
+	}
+	// A restriction or suspension by hand holds until the operator lifts it; the ladder stays off.
+	return s.store.HoldRenter(r.ID, status == stores.RenterRestricted || status == stores.RenterSuspended)
 }
 
 func (s *Service) setStatus(ctx context.Context, r stores.Renter, status stores.RenterStatus) (stores.Renter, error) {

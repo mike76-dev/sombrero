@@ -304,6 +304,10 @@ func TestRenterJourney(t *testing.T) {
 		if want := step.want != stores.RenterPastDue; restricted != want {
 			t.Errorf("%s after the due date: want writes refused %v, got %v", step.after, want, restricted)
 		}
+		suspended, _ := st.db.WorkgroupSuspended(own[0].UUID.String())
+		if want := step.want == stores.RenterSuspended; suspended != want {
+			t.Errorf("%s after the due date: want logins refused %v, got %v", step.after, want, suspended)
+		}
 	}
 	if w := web.call(http.MethodPost, "/workgroups", map[string]string{"suffix": "more", "username": "carol", "password": "secret123"}); w.Code != http.StatusConflict {
 		t.Errorf("a workgroup while suspended: want 409, got %d", w.Code)

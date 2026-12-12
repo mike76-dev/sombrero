@@ -246,6 +246,27 @@ func TestLoginStartsASession(t *testing.T) {
 	}
 }
 
+// suspendedStore is a store whose every workgroup belongs to a suspended renter.
+type suspendedStore struct{ mockStore }
+
+func (suspendedStore) WorkgroupSuspended(string) (bool, error) { return true, nil }
+
+// TestLoginRefusedWhenSuspended verifies that the members of a suspended renter
+// are turned away at the login and over WebDAV, with the right password.
+func TestLoginRefusedWhenSuspended(t *testing.T) {
+	h := New(&suspendedStore{}, &mockServer{})
+	if w := login(h, "partners", "alice", "hunter2"); w.Code != http.StatusForbidden {
+		t.Errorf("login: want %d, got %d (%s)", http.StatusForbidden, w.Code, w.Body.String())
+	}
+	req := httptest.NewRequest(http.MethodGet, "/dav/", nil)
+	req.SetBasicAuth(`partners\alice`, "hunter2")
+	w := httptest.NewRecorder()
+	h.DAV().ServeHTTP(w, req)
+	if w.Code != http.StatusUnauthorized {
+		t.Errorf("WebDAV: want %d, got %d", http.StatusUnauthorized, w.Code)
+	}
+}
+
 // TestLoginNamesTheWorkgroupEitherWay verifies that the UUID does as well as
 // the name, and that a login through TLS gets a Secure cookie.
 func TestLoginNamesTheWorkgroupEitherWay(t *testing.T) {

@@ -252,6 +252,41 @@ func TestFirstInvoiceRetry(t *testing.T) {
 	}
 }
 
+// TestHeldStatus verifies that a restriction or suspension by the operator's hand
+// outlasts the billing run and a payment, until the operator activates the renter.
+func TestHeldStatus(t *testing.T) {
+	s, db, _, _, r := newService(t)
+	s.SetMailer(&recordingMailer{})
+	ctx := context.Background()
+	r = activeRenter(t, s, db, r, at("2026-03-10T12:00:00Z"))
+	if err := s.SetRenterStatus(ctx, r, stores.RenterSuspended); err != nil {
+		t.Fatalf("SetRenterStatus: %v", err)
+	}
+	if err := s.Bill(ctx, at("2026-03-10T13:00:00Z")); err != nil {
+		t.Fatalf("Bill: %v", err)
+	}
+	if got, _ := db.Renter(r.ID); got.Status != stores.RenterSuspended || !got.Held {
+		t.Fatalf("want the suspension held through the billing run, got %+v", got)
+	}
+	inv, err := s.IssueNextInvoice(ctx, r, at("2026-03-10T13:00:00Z"))
+	if err != nil {
+		t.Fatalf("IssueNextInvoice: %v", err)
+	}
+	if _, err := s.PayInvoice(ctx, inv.ID, stores.PaidManual, "wire", at("2026-03-10T14:00:00Z")); err != nil {
+		t.Fatalf("PayInvoice: %v", err)
+	}
+	if got, _ := db.Renter(r.ID); got.Status != stores.RenterSuspended {
+		t.Errorf("want the suspension held through a payment, got %s", got.Status)
+	}
+	r, _ = db.Renter(r.ID)
+	if err := s.SetRenterStatus(ctx, r, stores.RenterActive); err != nil {
+		t.Fatalf("SetRenterStatus: %v", err)
+	}
+	if got, _ := db.Renter(r.ID); got.Status != stores.RenterActive || got.Held {
+		t.Errorf("want the renter active and released, got %+v", got)
+	}
+}
+
 func TestActivateByOperator(t *testing.T) {
 	s, db, _, _, _ := newService(t)
 	s.cfg.Signup = true

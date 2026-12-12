@@ -91,6 +91,7 @@ export interface Renter {
   connectKey?: string
   status: RenterStatus
   statusSince: string
+  held: boolean
   billingName: string
   billingAddress: string
   country: string

@@ -229,6 +229,21 @@ func TestWorkgroupRestricted(t *testing.T) {
 		if got, err := db.WorkgroupRestricted(id("acme")); err != nil || got != tt.want {
 			t.Errorf("%s: want %v, got %v, %v", tt.status, tt.want, got, err)
 		}
+		if got, err := db.WorkgroupSuspended(acme.UUID.String()); err != nil || got != (tt.status == RenterSuspended) {
+			t.Errorf("%s: want suspended %v, got %v, %v", tt.status, tt.status == RenterSuspended, got, err)
+		}
+	}
+	if got, err := db.WorkgroupSuspended(selfHosted.UUID.String()); err != nil || got {
+		t.Errorf("a self-hosted workgroup: want not suspended, got %v, %v", got, err)
+	}
+	if err := db.HoldRenter(r.ID, true); err != nil {
+		t.Fatalf("HoldRenter: %v", err)
+	}
+	if held, _ := db.Renter(r.ID); !held.Held {
+		t.Errorf("want the renter held, got %+v", held)
+	}
+	if err := db.HoldRenter(999, true); !errors.Is(err, ErrNotFound) {
+		t.Errorf("holding nobody: want ErrNotFound, got %v", err)
 	}
 	if got, err := db.WorkgroupRestricted(id("self-hosted")); err != nil || got {
 		t.Errorf("a self-hosted workgroup: want false, got %v, %v", got, err)

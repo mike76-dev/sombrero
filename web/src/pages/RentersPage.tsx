@@ -345,6 +345,7 @@ function RenterDetails({
         <div>
           <strong>{statusLabels[renter.status]}</strong>
           <span className="muted"> since {formatDate(renter.statusSince)}</span>
+          {renter.held && <span className="muted"> · held by the operator; the billing run leaves the status alone until Activate</span>}
           <span className="muted"> · credit {formatMoney(renter.credit, currency)}</span>
           {renter.nextPlan && <span className="muted"> · moves to the plan {plans.find((p) => p.key === renter.nextPlan)?.name ?? renter.nextPlan} when the period ends</span>}
         </div>

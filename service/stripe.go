@@ -574,7 +574,37 @@ func (s *Service) HandleStripeEvent(ctx context.Context, ev StripeEvent, now tim
 			return err
 		}
 		log.Printf("Service: the invoice %s is refunded, payment %s", inv.Number, charge.PaymentIntent)
+		if err := s.replaceInvoice(ctx, inv, now); err != nil {
+			return err
+		}
 		return s.reconcileRenter(ctx, inv.Renter, now)
+	}
+	return nil
+}
+
+// replaceInvoice issues the refunded invoice's period anew, since the period
+// is owed again; a renter closed meanwhile is not billed. A goodwill refund is
+// followed by the operator voiding the replacement.
+func (s *Service) replaceInvoice(ctx context.Context, refunded stores.Invoice, now time.Time) error {
+	r, err := s.store.Renter(refunded.Renter)
+	if err != nil {
+		return err
+	}
+	if r.Status == stores.RenterClosed {
+		return nil
+	}
+	plan, err := s.store.Plan(refunded.Plan)
+	if err != nil {
+		return err
+	}
+	inv := stores.Invoice{PeriodStart: refunded.PeriodStart, PeriodEnd: refunded.PeriodEnd, Plan: refunded.Plan, PlanName: refunded.PlanName, Net: refunded.Net}
+	inv, err = s.issue(ctx, r, plan, inv, now)
+	if err != nil {
+		return err
+	}
+	log.Printf("Service: the invoice %s replaces the refunded %s", inv.Number, refunded.Number)
+	if err := s.sendInvoice(ctx, r, inv); err != nil {
+		log.Printf("Service: failed to mail the invoice %s to %s: %v", inv.Number, r.Handle, err)
 	}
 	return nil
 }

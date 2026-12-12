@@ -146,7 +146,7 @@ func (h *Handler) basicAuth(req *http.Request) (session, bool) {
 		}
 		return session{}, false
 	}
-	if !acc.CheckPassword(password) {
+	if !acc.CheckPassword(password) || h.suspended(wg.UUID.String()) {
 		return session{}, false
 	}
 	return session{account: acc, workgroup: wg, expires: h.now().Add(sessionLifetime)}, true

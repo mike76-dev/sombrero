@@ -341,6 +341,7 @@ CREATE TABLE renters (
     connect_key TEXT NOT NULL DEFAULT '',
     status TEXT NOT NULL DEFAULT 'pending',
     status_since TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    held BOOLEAN NOT NULL DEFAULT FALSE,
     billing_name TEXT NOT NULL DEFAULT '',
     billing_address TEXT NOT NULL DEFAULT '',
     country TEXT NOT NULL DEFAULT '',

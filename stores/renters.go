@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"golang.org/x/crypto/bcrypt"
@@ -67,6 +68,7 @@ type Renter struct {
 	ConnectKey      string       `json:"connectKey,omitempty"`
 	Status          RenterStatus `json:"status"`
 	StatusSince     time.Time    `json:"statusSince"`
+	Held            bool         `json:"held"` // the status is the operator's choice, which the billing run leaves alone
 	BillingName     string       `json:"billingName"`
 	BillingAddress  string       `json:"billingAddress"`
 	Country         string       `json:"country"`
@@ -214,7 +216,7 @@ func nullTime(t time.Time) *time.Time {
 }
 
 const renterColumns = `
-	r.id, r.email, r.handle, r.email_verified_at, r.plan, r.next_plan, r.connect_key, r.status, r.status_since,
+	r.id, r.email, r.handle, r.email_verified_at, r.plan, r.next_plan, r.connect_key, r.status, r.status_since, r.held,
 	r.billing_name, r.billing_address, r.country, r.tax_id, r.stripe_customer, r.stripe_payment_method, r.stripe_method_label,
 	COALESCE(r.deposit_index, 0), COALESCE(r.deposit_address, ''), r.credit,
 	r.terms_version, r.terms_accepted_at, r.created_at, r.notes
@@ -224,7 +226,7 @@ const renterColumns = `
 // scanRenter reads a renter from a row of renterColumns.
 func scanRenter(row pgx.Row) (r Renter, err error) {
 	var verified, accepted *time.Time
-	err = row.Scan(&r.ID, &r.Email, &r.Handle, &verified, &r.Plan, &r.NextPlan, &r.ConnectKey, &r.Status, &r.StatusSince,
+	err = row.Scan(&r.ID, &r.Email, &r.Handle, &verified, &r.Plan, &r.NextPlan, &r.ConnectKey, &r.Status, &r.StatusSince, &r.Held,
 		&r.BillingName, &r.BillingAddress, &r.Country, &r.TaxID, &r.StripeCustomer, &r.StripeMethod, &r.StripeLabel,
 		&r.DepositIndex, &r.DepositAddress, &r.Credit,
 		&r.TermsVersion, &accepted, &r.CreatedAt, &r.Notes)
@@ -344,6 +346,45 @@ func (db *Database) RenterMemberCount(id int) (n int, err error) {
 		`
 		if err := tx.QueryRow(ctx, query, id).Scan(&n); err != nil {
 			return fmt.Errorf("failed to count the renter's members: %w", err)
+		}
+		return nil
+	})
+	return
+}
+
+// HoldRenter marks the renter's status as the operator's choice, or releases
+// it to the billing run again.
+func (db *Database) HoldRenter(id int, held bool) error {
+	return db.txn(func(ctx context.Context, tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, "UPDATE renters SET held = $2 WHERE id = $1", id, held)
+		if err != nil {
+			return fmt.Errorf("failed to hold the renter: %w", err)
+		}
+		if tag.RowsAffected() == 0 {
+			return ErrNotFound
+		}
+		return nil
+	})
+}
+
+// WorkgroupSuspended reports whether the workgroup, by its UUID, belongs to a
+// suspended renter, whose members are refused at every login.
+func (db *Database) WorkgroupSuspended(workgroup string) (suspended bool, err error) {
+	u, err := uuid.Parse(workgroup)
+	if err != nil {
+		return false, nil
+	}
+	err = db.txn(func(ctx context.Context, tx pgx.Tx) error {
+		const query = `
+			SELECT r.status = $2 FROM workgroups w
+			JOIN renters r ON r.id = w.renter
+			WHERE w.uuid = $1
+		`
+		err := tx.QueryRow(ctx, query, u[:], RenterSuspended).Scan(&suspended)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		} else if err != nil {
+			return fmt.Errorf("failed to check the workgroup's renter: %w", err)
 		}
 		return nil
 	})

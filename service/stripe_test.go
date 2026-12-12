@@ -141,6 +141,11 @@ func TestStripeCheckout(t *testing.T) {
 	if got, _ := db.Invoice(inv.ID); got.Status != stores.InvoiceRefunded {
 		t.Errorf("want the invoice refunded, got %s", got.Status)
 	}
+	// The period is owed again: a replacement is issued for it, which the credit of the second payment covers.
+	invoices, _ := db.Invoices(r.ID)
+	if len(invoices) != 2 || invoices[0].Status != stores.InvoicePaid || invoices[0].PaidVia != stores.PaidCredit || invoices[0].CreditApplied != 1071 || !invoices[0].PeriodStart.Equal(inv.PeriodStart) {
+		t.Errorf("want a replacement for the refunded period paid from the credit, got %+v", invoices)
+	}
 	if err := s.HandleStripeEvent(ctx, event("charge.refunded", charge), now); err != nil {
 		t.Errorf("the refund event again: %v", err)
 	}

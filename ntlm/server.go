@@ -56,6 +56,15 @@ type AccountStore interface {
 // guest login on a server admitting neither. It is no password guess, and is not counted as one.
 var ErrNoCredential = errors.New("no credential presented")
 
+// ErrSuspended is the failure of a login to a workgroup whose renter is suspended; the
+// credential is not checked, so it is no password guess either.
+var ErrSuspended = errors.New("the subscription is suspended")
+
+// suspender is what a store that knows the renters offers, to refuse the suspended ones' members.
+type suspender interface {
+	WorkgroupSuspended(workgroup string) (bool, error)
+}
+
 // resolveWorkgroup turns the domain a client sent into the UUID of the workgroup it refers to.
 // The domain is either that UUID already or the name of a named workgroup. A UUID is returned in
 // its canonical form whatever spelling it arrived in: uuid.Parse takes several, while the keys
@@ -339,6 +348,11 @@ func (s *Server) Authenticate(amsg []byte) (err error) {
 				return s.anonymousSession(flags, amsg, true)
 			}
 			return err
+		}
+		if st, ok := s.accounts.(suspender); ok {
+			if suspended, err := st.WorkgroupSuspended(workgroup); err == nil && suspended {
+				return ErrSuspended
+			}
 		}
 
 		// A lookup that came back with nothing must never reach the comparison below. The key
