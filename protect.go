@@ -112,7 +112,7 @@ func (s *server) connectionAccepted(host string) bool {
 // anonymous or guest where neither is admitted, is not counted: clients try it before asking.
 func (s *server) loginFailed(host string, err error) {
 	limit := s.cfg.LoginFailures()
-	if limit < 0 || errors.Is(err, ntlm.ErrNoCredential) {
+	if limit < 0 || errors.Is(err, ntlm.ErrNoCredential) || errors.Is(err, ntlm.ErrSuspended) {
 		return
 	}
 	if s.logins.add(host, time.Now()) <= limit {

@@ -9,21 +9,29 @@ import { BackupPage } from './pages/BackupPage'
 import { BansPage } from './pages/BansPage'
 import { StatsPage } from './pages/StatsPage'
 import { SettingsPage } from './pages/SettingsPage'
+import { RentersPage } from './pages/RentersPage'
+import { PlansPage } from './pages/PlansPage'
+import { getSettings } from './api/endpoints'
+import { useApiData } from './components/common'
 import { Icon, IconName } from './icons'
 import { ThemeButton, useTheme } from './theme'
 
+// The pages marked service are listed only on a server running the hosted service, the one marked
+// selfHosted only on one that does not, since the service makes what the wizard walks through.
 const pages = {
-  wizard: { label: 'Setup wizard', icon: 'wand', component: WizardPage },
+  wizard: { label: 'Setup wizard', icon: 'wand', component: WizardPage, selfHosted: true },
   workgroups: { label: 'Workgroups', icon: 'users', component: WorkgroupsPage },
   accounts: { label: 'Accounts', icon: 'user', component: AccountsPage },
   shares: { label: 'Shares', icon: 'folder', component: SharesPage },
   connections: { label: 'Connections', icon: 'link', component: ConnectionsPage },
+  renters: { label: 'Renters', icon: 'building', component: RentersPage, service: true },
+  plans: { label: 'Plans', icon: 'tag', component: PlansPage, service: true },
   import: { label: 'Import', icon: 'import', component: ImportPage },
   backup: { label: 'Backup', icon: 'archive', component: BackupPage },
   bans: { label: 'Bans', icon: 'ban', component: BansPage },
   stats: { label: 'Stats', icon: 'chart', component: StatsPage },
   settings: { label: 'Settings', icon: 'settings', component: SettingsPage },
-} satisfies Record<string, { label: string; icon: IconName; component: () => JSX.Element }>
+} satisfies Record<string, { label: string; icon: IconName; component: () => JSX.Element; service?: boolean; selfHosted?: boolean }>
 
 type PageKey = keyof typeof pages
 
@@ -36,13 +44,22 @@ export default function App() {
   const [theme, toggleTheme] = useTheme()
   const [page, setPage] = useState<PageKey>(pageFromHash)
   const Page = pages[page].component
+  const { data: settings, reload: reloadSettings } = useApiData(() => getSettings())
+  const service = Boolean(settings?.service)
+  const listed = (Object.keys(pages) as PageKey[]).filter((key) => {
+    if (page === key) return true
+    if ('service' in pages[key]) return service
+    return !('selfHosted' in pages[key] && service)
+  })
 
   useEffect(() => {
     window.location.hash = page
+    // The password entered on the Settings page may open the service pages; a page change asks again.
+    reloadSettings()
     const onHashChange = () => setPage(pageFromHash())
     window.addEventListener('hashchange', onHashChange)
     return () => window.removeEventListener('hashchange', onHashChange)
-  }, [page])
+  }, [page, reloadSettings])
 
   // On a phone the pages are a menu behind a button in the header, closed by
   // a choice, a tap outside or Escape.
@@ -74,7 +91,7 @@ export default function App() {
           Sombrero
         </div>
         <nav className={menuOpen ? 'nav nav-open' : 'nav'} aria-label="Pages">
-          {(Object.keys(pages) as PageKey[]).map((key) => (
+          {listed.map((key) => (
             <button
               key={key}
               className={page === key ? 'nav-item nav-item-active' : 'nav-item'}

@@ -17,6 +17,10 @@ const (
 	ActivityMkdir   = "mkdir"
 	ActivityRmdir   = "rmdir"
 	ActivityRestore = "restore"
+	// ActivityParked notes a file the indexer refused, kept until there is room for it.
+	ActivityParked = "parked"
+	// ActivityRenter records a change of the workgroup's renter's status, in Path.
+	ActivityRenter = "renter"
 )
 
 const (

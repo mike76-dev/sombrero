@@ -306,7 +306,18 @@ func (db *Database) restoreWorkgroup(w transfer.Workgroup) (Workgroup, error) {
 	for _, pd := range w.PublicDirs {
 		dirs = append(dirs, PublicDir{Path: pd.Path, ReadOnly: pd.ReadOnly, CaseSensitive: pd.CaseSensitive})
 	}
-	if err := db.AddWorkgroup(Workgroup{UUID: u, Name: w.Name, PublicDirs: dirs}); err != nil {
+	// A renter's workgroup is linked back to the renter, who has to be restored first.
+	var renter int
+	if w.Renter != "" {
+		r, err := db.RenterByHandle(w.Renter)
+		if errors.Is(err, ErrNotFound) {
+			return Workgroup{}, fmt.Errorf("the workgroup %s belongs to the renter %s, who is not here: restore the renters first", u, w.Renter)
+		} else if err != nil {
+			return Workgroup{}, err
+		}
+		renter = r.ID
+	}
+	if err := db.AddWorkgroup(Workgroup{UUID: u, Name: w.Name, PublicDirs: dirs, Renter: renter}); err != nil {
 		return Workgroup{}, fmt.Errorf("failed to add the workgroup %s: %w", u, err)
 	}
 

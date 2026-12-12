@@ -41,6 +41,22 @@ type mockStore struct {
 	link                func(string) (stores.Link, error)
 	links               func(string, string, stores.Account) ([]stores.Link, error)
 	deleteLink          func(string, stores.Account) error
+	versionsBytes       func(string, int) (uint64, error)
+	bufferedBytes       func(string, int) (uint64, error)
+}
+
+func (m *mockStore) VersionsBytes(share string, workgroup int) (uint64, error) {
+	if m.versionsBytes != nil {
+		return m.versionsBytes(share, workgroup)
+	}
+	return 0, nil
+}
+
+func (m *mockStore) BufferedBytes(share string, workgroup int) (uint64, error) {
+	if m.bufferedBytes != nil {
+		return m.bufferedBytes(share, workgroup)
+	}
+	return 0, nil
 }
 
 func (m *mockStore) Activity(share string, acc stores.Account, before uint64, limit int) ([]stores.Activity, error) {
@@ -227,6 +243,27 @@ func TestLoginStartsASession(t *testing.T) {
 	}
 	if r := call(h, http.MethodGet, "/me", "", w); r.Code != http.StatusUnauthorized {
 		t.Errorf("GET /me after the logout: want %d, got %d", http.StatusUnauthorized, r.Code)
+	}
+}
+
+// suspendedStore is a store whose every workgroup belongs to a suspended renter.
+type suspendedStore struct{ mockStore }
+
+func (suspendedStore) WorkgroupSuspended(string) (bool, error) { return true, nil }
+
+// TestLoginRefusedWhenSuspended verifies that the members of a suspended renter
+// are turned away at the login and over WebDAV, with the right password.
+func TestLoginRefusedWhenSuspended(t *testing.T) {
+	h := New(&suspendedStore{}, &mockServer{})
+	if w := login(h, "partners", "alice", "hunter2"); w.Code != http.StatusForbidden {
+		t.Errorf("login: want %d, got %d (%s)", http.StatusForbidden, w.Code, w.Body.String())
+	}
+	req := httptest.NewRequest(http.MethodGet, "/dav/", nil)
+	req.SetBasicAuth(`partners\alice`, "hunter2")
+	w := httptest.NewRecorder()
+	h.DAV().ServeHTTP(w, req)
+	if w.Code != http.StatusUnauthorized {
+		t.Errorf("WebDAV: want %d, got %d", http.StatusUnauthorized, w.Code)
 	}
 }
 

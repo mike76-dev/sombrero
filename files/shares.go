@@ -1,6 +1,7 @@
 package files
 
 import (
+	"context"
 	"errors"
 	"log"
 	"net/http"
@@ -22,16 +23,27 @@ type Rights struct {
 }
 
 // ShareInfo is one entry of GET /shares: a share the account can reach, with
-// what it holds there.
+// what it holds there. Storage is told for an indexd share whose client answers.
 type ShareInfo struct {
-	Name   string `json:"name"`
-	Type   string `json:"type"`
-	Remark string `json:"remark,omitempty"`
-	Rights Rights `json:"rights"`
+	Name    string        `json:"name"`
+	Type    string        `json:"type"`
+	Remark  string        `json:"remark,omitempty"`
+	Rights  Rights        `json:"rights"`
+	Storage *ShareStorage `json:"storage,omitempty"`
+}
+
+// ShareStorage is what the workgroup holds on an indexd share, in bytes: pinned data, how
+// much of it is kept versions and deleted files, what waits in the buffer, and the room left.
+type ShareStorage struct {
+	Used      uint64 `json:"used"`
+	Versions  uint64 `json:"versions"`
+	Buffered  uint64 `json:"buffered"`
+	Remaining uint64 `json:"remaining"`
 }
 
 // Entry is one file or folder of a listing. Its times are in UTC, as every
 // time the file API returns: the backends keep theirs in different zones.
+// A parked file is one the indexer refused, kept until there is room for it.
 type Entry struct {
 	Name       string    `json:"name"`
 	Path       string    `json:"path"`
@@ -39,6 +51,7 @@ type Entry struct {
 	Size       uint64    `json:"size"`
 	CreatedAt  time.Time `json:"createdAt"`
 	ModifiedAt time.Time `json:"modifiedAt"`
+	Parked     bool      `json:"parked,omitempty"`
 }
 
 // FolderRights is what the account may do with the contents of a folder it
@@ -79,9 +92,42 @@ func (h *Handler) sharesHandler(w http.ResponseWriter, req *http.Request, _ http
 		if r == (Rights{}) {
 			continue
 		}
-		infos = append(infos, ShareInfo{Name: share.Name, Type: share.Type, Remark: share.Remark, Rights: r})
+		info := ShareInfo{Name: share.Name, Type: share.Type, Remark: share.Remark, Rights: r}
+		if share.Type == "indexd" {
+			info.Storage = h.shareStorage(req.Context(), share, s)
+		}
+		infos = append(infos, info)
 	}
 	writeJSON(w, infos)
+}
+
+// shareStorage is the three numbers of the workgroup's quota on the share, or
+// nil where the share's client or the store cannot say.
+func (h *Handler) shareStorage(ctx context.Context, share stores.Share, s session) *ShareStorage {
+	meter, ok := h.store.(storageMeter)
+	if !ok {
+		return nil
+	}
+	c, _, err := h.server.ShareClient(share, s.account.Workgroup)
+	if err != nil || c == nil {
+		return nil
+	}
+	st, err := c.Storage(ctx)
+	if err != nil {
+		log.Printf("file API: failed to read the storage of %s: %v", share.Name, err)
+		return nil
+	}
+	versions, err := meter.VersionsBytes(share.Name, s.workgroup.ID)
+	if err != nil {
+		log.Printf("file API: failed to measure the versions on %s: %v", share.Name, err)
+		return nil
+	}
+	buffered, err := meter.BufferedBytes(share.Name, s.workgroup.ID)
+	if err != nil {
+		log.Printf("file API: failed to measure the buffer of %s: %v", share.Name, err)
+		return nil
+	}
+	return &ShareStorage{Used: st.UsedStorage, Versions: versions, Buffered: buffered, Remaining: st.RemainingStorage}
 }
 
 // listHandler handles the GET /share/:name/list calls, listing the folder the
@@ -201,6 +247,7 @@ func listEntries(ois []client.ObjectInfo) []Entry {
 			Size:       oi.Size,
 			CreatedAt:  oi.CreatedAt.UTC(),
 			ModifiedAt: oi.ModifiedAt.UTC(),
+			Parked:     oi.Parked,
 		})
 	}
 	return entries

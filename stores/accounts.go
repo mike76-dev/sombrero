@@ -152,6 +152,30 @@ func (db *Database) AddAccount(acc Account) error {
 	})
 }
 
+// SetAccountPassword replaces the password of the account, or returns
+// ErrAccountNotFound.
+func (db *Database) SetAccountPassword(username, workgroup, password string) error {
+	u, err := uuid.Parse(workgroup)
+	if err != nil {
+		return fmt.Errorf("invalid workgroup UUID: %w", err)
+	}
+	return db.txn(func(ctx context.Context, tx pgx.Tx) error {
+		const query = `
+			UPDATE accounts SET password_hash = $3
+			WHERE account_name = $1
+			AND workgroup = (SELECT id FROM workgroups WHERE uuid = $2)
+		`
+		tag, err := tx.Exec(ctx, query, username, u[:], ntHash(password))
+		if err != nil {
+			return fmt.Errorf("failed to set the password: %w", err)
+		}
+		if tag.RowsAffected() == 0 {
+			return ErrAccountNotFound
+		}
+		return nil
+	})
+}
+
 // HasAccount returns true if there is such account in the database.
 func (db *Database) HasAccount(username, workgroup string) (bool, error) {
 	u, err := uuid.Parse(workgroup)

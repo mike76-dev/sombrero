@@ -3,6 +3,7 @@ package files
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log"
@@ -52,8 +53,64 @@ func (h *Handler) DAV() http.Handler {
 			writeError(w, "authentication required", http.StatusUnauthorized)
 			return
 		}
-		wd.ServeHTTP(w, req.WithContext(context.WithValue(req.Context(), davSession{}, s)))
+		ctx := context.WithValue(req.Context(), davSession{}, s)
+
+		// A file the quota has no room for, or that a restricted renter sends,
+		// is refused before its body is read.
+		if req.Method == http.MethodPut {
+			fs := davFS{h: h}
+			if p, err := fs.placeOf(ctx, strings.TrimPrefix(req.URL.Path, davPrefix)); err == nil && p.client != nil {
+				if insufficientStorage(ctx, p.client, req.ContentLength) {
+					writeError(w, "insufficient storage: the file is larger than the space left on the share", http.StatusInsufficientStorage)
+					return
+				}
+				if restricted(ctx, p.client) {
+					writeError(w, writesRestricted.message, writesRestricted.code)
+					return
+				}
+			}
+		}
+
+		// The library answers every failed write with 405; the one the backend
+		// refused is told apart here and answered as what it is.
+		outcome := &davOutcome{}
+		ctx = context.WithValue(ctx, davOutcome{}, outcome)
+		wd.ServeHTTP(&davStatus{ResponseWriter: w, outcome: outcome}, req.WithContext(ctx))
 	})
+}
+
+// davOutcome carries the error that failed a write out of the file system,
+// which only reports it to the WebDAV library as a status.
+type davOutcome struct {
+	err error
+}
+
+// davStatus rewrites the status of a write the backend refused.
+type davStatus struct {
+	http.ResponseWriter
+	outcome *davOutcome
+	rewrote bool
+}
+
+func (d *davStatus) WriteHeader(code int) {
+	// A failed MKCOL is a 405 to the library, a failed MOVE a 403.
+	if code == http.StatusMethodNotAllowed || code == http.StatusForbidden {
+		if f := refusedStore(d.outcome.err); f != nil {
+			d.rewrote = true
+			d.ResponseWriter.Header().Set("Content-Type", "application/json; charset=utf-8")
+			d.ResponseWriter.WriteHeader(f.code)
+			json.NewEncoder(d.ResponseWriter).Encode(f.message)
+			return
+		}
+	}
+	d.ResponseWriter.WriteHeader(code)
+}
+
+func (d *davStatus) Write(b []byte) (int, error) {
+	if d.rewrote {
+		return len(b), nil
+	}
+	return d.ResponseWriter.Write(b)
 }
 
 // basicAuth reads the share credentials from the request: the username with
@@ -92,7 +149,7 @@ func (h *Handler) basicAuth(req *http.Request) (session, bool) {
 		}
 		return session{}, false
 	}
-	if !acc.CheckPassword(password) {
+	if !acc.CheckPassword(password) || h.suspended(wg.UUID.String()) {
 		return session{}, false
 	}
 	return session{account: acc, workgroup: wg, expires: h.now().Add(sessionLifetime)}, true
@@ -175,6 +232,17 @@ func (fs davFS) Mkdir(ctx context.Context, name string, _ os.FileMode) error {
 	case errors.Is(err, stores.ErrAccessDenied):
 		return os.ErrPermission
 	}
+	return noteRefusal(ctx, err)
+}
+
+// noteRefusal carries a write the backend refused out to the request, which
+// answers it as what it is rather than with the library's status.
+func noteRefusal(ctx context.Context, err error) error {
+	if refusedStore(err) != nil {
+		if o, ok := ctx.Value(davOutcome{}).(*davOutcome); ok {
+			o.err = err
+		}
+	}
 	return err
 }
 
@@ -233,7 +301,7 @@ func (fs davFS) Rename(ctx context.Context, oldName, newName string) error {
 	case errors.Is(err, stores.ErrDirectoryExists):
 		return os.ErrExist
 	}
-	return err
+	return noteRefusal(ctx, err)
 }
 
 // placeOf is the place a path names on its share, whether or not anything is
@@ -495,13 +563,16 @@ func (w *davWriter) flush() error {
 	return nil
 }
 
-// fail abandons the upload and remembers why.
+// fail abandons the upload and remembers why, for the writer and the request.
 func (w *davWriter) fail(err error) error {
 	if w.id != "" {
 		w.h.abortUpload(w.ctx, w.place.client, w.place.key, w.id)
 		w.id = ""
 	}
 	w.failed = err
+	if o, ok := w.ctx.Value(davOutcome{}).(*davOutcome); ok {
+		o.err = err
+	}
 	return err
 }
 

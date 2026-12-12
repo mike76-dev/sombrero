@@ -206,6 +206,9 @@ type SettingsResponse struct {
 	// Anonymous is the server-wide switch every share's own setting hangs off:
 	// with it off, no share admits an anonymous session however it is set up.
 	Anonymous bool `json:"anonymous"`
+
+	// Service is there on a server that runs the hosted service.
+	Service *ServiceSettings `json:"service,omitempty"`
 }
 
 // VersionResponse is the response type for GET /version.
@@ -311,6 +314,9 @@ type API struct {
 
 	// catalogSource is what a recovery reads an account with.
 	catalogSource catalogSource
+
+	// service provisions renters where the server runs the hosted service.
+	service RenterService
 }
 
 // NewAPI returns an initialized API object. srv is the running SMB server and
@@ -501,6 +507,66 @@ func (api *API) buildHTTPRoutes() {
 
 	router.GET("/settings", func(w http.ResponseWriter, req *http.Request, ps httprouter.Params) {
 		api.settingsHandlerGET(w, req, ps)
+	})
+
+	router.GET("/plans", func(w http.ResponseWriter, req *http.Request, ps httprouter.Params) {
+		api.plansHandlerGET(w, req, ps)
+	})
+
+	router.PUT("/plan/:key", func(w http.ResponseWriter, req *http.Request, ps httprouter.Params) {
+		api.planHandlerPUT(w, req, ps)
+	})
+
+	router.GET("/renters", func(w http.ResponseWriter, req *http.Request, ps httprouter.Params) {
+		api.rentersHandlerGET(w, req, ps)
+	})
+
+	router.POST("/renter", func(w http.ResponseWriter, req *http.Request, ps httprouter.Params) {
+		api.renterHandlerPOST(w, req, ps)
+	})
+
+	router.GET("/renter/:id", func(w http.ResponseWriter, req *http.Request, ps httprouter.Params) {
+		api.renterHandlerGET(w, req, ps)
+	})
+
+	router.PUT("/renter/:id", func(w http.ResponseWriter, req *http.Request, ps httprouter.Params) {
+		api.renterHandlerPUT(w, req, ps)
+	})
+
+	router.PUT("/renter/:id/status", func(w http.ResponseWriter, req *http.Request, ps httprouter.Params) {
+		api.renterStatusHandlerPUT(w, req, ps)
+	})
+
+	router.POST("/renter/:id/workgroup", func(w http.ResponseWriter, req *http.Request, ps httprouter.Params) {
+		api.renterWorkgroupHandlerPOST(w, req, ps)
+	})
+
+	router.POST("/renter/:id/member", func(w http.ResponseWriter, req *http.Request, ps httprouter.Params) {
+		api.renterMemberHandlerPOST(w, req, ps)
+	})
+
+	router.POST("/renter/:id/invoice", func(w http.ResponseWriter, req *http.Request, ps httprouter.Params) {
+		api.renterInvoiceHandlerPOST(w, req, ps)
+	})
+
+	router.PUT("/renter/:id/credit", func(w http.ResponseWriter, req *http.Request, ps httprouter.Params) {
+		api.renterCreditHandlerPUT(w, req, ps)
+	})
+
+	router.GET("/invoice/:id/pdf", func(w http.ResponseWriter, req *http.Request, ps httprouter.Params) {
+		api.invoicePDFHandlerGET(w, req, ps)
+	})
+
+	router.PUT("/invoice/:id/paid", func(w http.ResponseWriter, req *http.Request, ps httprouter.Params) {
+		api.invoicePaidHandlerPUT(w, req, ps)
+	})
+
+	router.PUT("/invoice/:id/void", func(w http.ResponseWriter, req *http.Request, ps httprouter.Params) {
+		api.invoiceVoidHandlerPUT(w, req, ps)
+	})
+
+	router.GET("/billing/export", func(w http.ResponseWriter, req *http.Request, ps httprouter.Params) {
+		api.billingExportHandlerGET(w, req, ps)
 	})
 
 	router.GET("/version", func(w http.ResponseWriter, req *http.Request, ps httprouter.Params) {
@@ -719,6 +785,25 @@ func (api *API) accountHandlerPOST(w http.ResponseWriter, req *http.Request, _ h
 		return
 	}
 	acc.Workgroup = wg.UUID.String()
+
+	// A renter's member counts against the plan and is granted the share, which the service does.
+	if wg.Renter != 0 {
+		rs, ok := api.renting(w)
+		if !ok {
+			return
+		}
+		r, err := rs.Renter(wg.Renter)
+		if err != nil {
+			writeServiceError(w, err)
+			return
+		}
+		if err := api.service.AddMember(r, wg, acc.Username, acc.Password); err != nil {
+			writeServiceError(w, err)
+			return
+		}
+		writeSuccess(w)
+		return
+	}
 
 	// An account with no password is one anybody can log in as, so it is only
 	// worth having where a share takes guests. Without one it could connect
@@ -1851,7 +1936,18 @@ func (api *API) workgroupHandlerDELETE(w http.ResponseWriter, req *http.Request,
 		return
 	}
 
-	if err := api.store.RemoveWorkgroup(wg); err != nil {
+	// A renter's workgroup holds an account at the indexer, which the service releases.
+	var err error
+	switch {
+	case wg.Renter != 0 && api.service != nil:
+		err = api.service.RemoveWorkgroup(req.Context(), wg)
+	case wg.Renter != 0:
+		writeError(w, "the workgroup belongs to a renter; the hosted service has to be on to remove it", http.StatusConflict)
+		return
+	default:
+		err = api.store.RemoveWorkgroup(wg)
+	}
+	if err != nil {
 		log.Printf("failed to remove workgroup: %v", err)
 		writeError(w, "internal error", http.StatusInternalServerError)
 		return
@@ -1872,10 +1968,14 @@ func (api *API) statsHandlerGET(w http.ResponseWriter, req *http.Request, _ http
 
 // settingsHandlerGET handles the GET /settings calls.
 func (api *API) settingsHandlerGET(w http.ResponseWriter, _ *http.Request, _ httprouter.Params) {
-	writeJSON(w, SettingsResponse{
+	settings := SettingsResponse{
 		Mode:      api.cfg.Mode.String(),
 		Anonymous: api.cfg.Anonymous,
-	})
+	}
+	if api.service != nil {
+		settings.Service = &ServiceSettings{Currency: api.cfg.Service.Billing.Currency, Share: api.cfg.Service.Share}
+	}
+	writeJSON(w, settings)
 }
 
 // versionHandlerGET handles the GET /version calls.

@@ -33,6 +33,13 @@ type Store interface {
 	DeleteLink(token string, acc stores.Account) error
 }
 
+// storageMeter is a store that can say what a workgroup holds on a share
+// besides its files: the kept versions, and the data still in the buffer.
+type storageMeter interface {
+	VersionsBytes(share string, workgroup int) (uint64, error)
+	BufferedBytes(share string, workgroup int) (uint64, error)
+}
+
 // Server is as much of the SMB server as the file API needs: the way to the
 // storage behind each share.
 type Server interface {
@@ -215,6 +222,10 @@ func (h *Handler) loginHandler(w http.ResponseWriter, req *http.Request, _ httpr
 		writeError(w, "login failure", http.StatusUnauthorized)
 		return
 	}
+	if h.suspended(wg.UUID.String()) {
+		writeError(w, "the subscription is suspended", http.StatusForbidden)
+		return
+	}
 
 	token := h.startSession(acc, wg)
 	http.SetCookie(w, &http.Cookie{
@@ -280,6 +291,22 @@ func (h *Handler) startSession(acc stores.Account, wg stores.Workgroup) string {
 }
 
 // authenticate returns the session the request's cookie names, if it is still good.
+// suspended reports whether the workgroup's renter is suspended, which refuses
+// its members at every login; a store that cannot say admits them.
+func (h *Handler) suspended(workgroup string) bool {
+	st, ok := h.store.(interface {
+		WorkgroupSuspended(workgroup string) (bool, error)
+	})
+	if !ok {
+		return false
+	}
+	suspended, err := st.WorkgroupSuspended(workgroup)
+	if err != nil {
+		log.Printf("file API: failed to check the renter of %s: %v", workgroup, err)
+	}
+	return err == nil && suspended
+}
+
 func (h *Handler) authenticate(req *http.Request) (session, bool) {
 	c, err := req.Cookie(sessionCookie)
 	if err != nil {

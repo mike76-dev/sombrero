@@ -34,6 +34,10 @@ type fakeBackend struct {
 	uploads    int
 	deletes    int
 
+	// The account's quota and what is pinned under it; a zero quota means a vast one.
+	maxPinned  uint64
+	pinnedData uint64
+
 	// tags keeps what each uploaded object was told to say about its contents,
 	// in the order the uploads were made, and retags what the objects were told
 	// afterwards, by key.
@@ -153,10 +157,13 @@ func (fb *fakeBackend) nextKey() types.Hash256 {
 }
 
 func (fb *fakeBackend) Account(ctx context.Context) (AccountInfo, error) {
-	return AccountInfo{
-		MaxPinnedData: 1 << 40,
-		PinnedData:    0,
-	}, nil
+	fb.mu.Lock()
+	defer fb.mu.Unlock()
+	max := fb.maxPinned
+	if max == 0 {
+		max = 1 << 40
+	}
+	return AccountInfo{MaxPinnedData: max, PinnedData: fb.pinnedData}, nil
 }
 
 func (fb *fakeBackend) Upload(ctx context.Context, r io.Reader, dataShards, parityShards uint8, meta json.RawMessage) (types.Hash256, error) {

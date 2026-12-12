@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/mike76-dev/sombrero/stores"
 )
 
@@ -199,4 +200,117 @@ func TestIndexdClient_BacklogFull(t *testing.T) {
 	if _, err := c.Write(ctx, bytes.NewReader(data), "b.txt", uploadID, 1, 0, uint64(len(data))); err != nil {
 		t.Fatalf("Write after the backlog drained: %v", err)
 	}
+}
+
+// TestIndexdClient_QuotaFull verifies that the room reported counts what waits in
+// the buffers, never wraps below zero, and that a write finds no room once it is gone.
+func TestIndexdClient_QuotaFull(t *testing.T) {
+	ctx := context.Background()
+	db := stores.NewTestStore(t, ctx)
+	t.Cleanup(db.Close)
+	acc := newTestAccount(t, db, "alice", "secret123")
+	share := newTestShare(t, db, "testshare")
+	grantFullAccess(t, db, share, acc)
+	fb := newFakeBackend()
+	fb.maxPinned, fb.pinnedData = 100, 40
+	c := newIndexdClient(db, fb, share.Name, workgroupID(t, db, acc), 1, 0, PackingOptions{}, FragmentationOptions{}, false)
+	t.Cleanup(func() { _ = c.Close() })
+	ic := c.(*IndexdClient)
+
+	if st, err := c.Storage(ctx); err != nil || st.RemainingStorage != 60 || st.UsedStorage != 40 {
+		t.Fatalf("want 60 of room before anything is buffered, got %+v, %v", st, err)
+	}
+	uploadBuffered(t, ctx, c, acc, "a.txt", bytes.Repeat([]byte("x"), 50))
+	ic.storage = storageCache{}
+	if st, err := c.Storage(ctx); err != nil || st.RemainingStorage != 10 {
+		t.Fatalf("want the buffered data counted against the room, got %+v, %v", st, err)
+	}
+
+	// The quota lowered below what is held leaves no room, rather than a vast one.
+	fb.mu.Lock()
+	fb.maxPinned = 30
+	fb.mu.Unlock()
+	ic.storage = storageCache{}
+	if st, err := c.Storage(ctx); err != nil || st.RemainingStorage != 0 {
+		t.Fatalf("want no room under a lowered quota, got %+v, %v", st, err)
+	}
+	uploadID, err := c.StartUpload(ctx, acc, "b.txt")
+	if err != nil {
+		t.Fatalf("StartUpload: %v", err)
+	}
+	if _, err := c.Write(ctx, bytes.NewReader([]byte("more")), "b.txt", uploadID, 1, 0, 4); !errors.Is(err, ErrQuotaFull) {
+		t.Errorf("a write with no room: want ErrQuotaFull, got %v", err)
+	}
+}
+
+// TestIndexdClient_Restricted verifies that a restricted renter's writes are refused
+// before anything is stored, and taken again once the renter is active.
+func TestIndexdClient_Restricted(t *testing.T) {
+	ctx := context.Background()
+
+	db := stores.NewTestStore(t, ctx)
+	t.Cleanup(db.Close)
+
+	if err := db.SavePlan(stores.Plan{Key: "team", Name: "Team", QuotaBytes: 100e9, Price: 2900, MaxMembers: 5, MaxWorkgroups: 2, Active: true}); err != nil {
+		t.Fatalf("SavePlan: %v", err)
+	}
+	r, err := db.CreateRenter(stores.Renter{Email: "alice@example.com", Handle: "acme", Plan: "team", Country: "de"}, "secret123")
+	if err != nil {
+		t.Fatalf("CreateRenter: %v", err)
+	}
+	wg := stores.Workgroup{UUID: uuid.New(), Name: "acme", Renter: r.ID}
+	if err := db.AddWorkgroup(wg); err != nil {
+		t.Fatalf("AddWorkgroup: %v", err)
+	}
+	acc := newTestAccountInWorkgroup(t, db, "alice", "secret123", wg)
+	share := newTestShare(t, db, "testshare")
+	grantFullAccess(t, db, share, acc)
+
+	fb := newFakeBackend()
+	c := newIndexdClient(db, fb, share.Name, workgroupID(t, db, acc), 1, 0, PackingOptions{}, FragmentationOptions{}, false)
+	t.Cleanup(func() { _ = c.Close() })
+	ic := c.(*IndexdClient)
+
+	data := []byte("hello")
+	uploadBuffered(t, ctx, c, acc, "a.txt", data)
+
+	if err := db.SetRenterStatus(r.ID, stores.RenterRestricted); err != nil {
+		t.Fatalf("SetRenterStatus: %v", err)
+	}
+	ic.restriction.forget()
+	if restricted, err := ic.Restricted(ctx); err != nil || !restricted {
+		t.Fatalf("Restricted: want true, got %v, %v", restricted, err)
+	}
+	if _, err := c.StartUpload(ctx, acc, "b.txt"); !errors.Is(err, ErrRestricted) {
+		t.Fatalf("StartUpload while restricted: want ErrRestricted, got %v", err)
+	}
+	if _, err := c.Object(ctx, acc, "b.txt"); err == nil {
+		t.Error("want nothing created for the refused upload")
+	}
+	// Every other way of writing is refused as well; deleting, which frees space, is not.
+	for name, do := range map[string]func() error{
+		"MakeDirectory":  func() error { return ic.MakeDirectory(ctx, acc, "dir") },
+		"Rename":         func() error { return ic.Rename(ctx, acc, "a.txt", "c.txt", false, false) },
+		"EmptyFile":      func() error { return ic.EmptyFile(ctx, acc, "e.txt", true) },
+		"RestoreVersion": func() error { return ic.RestoreVersion(ctx, acc, "a.txt", 1) },
+		"KeepVersion":    func() error { return ic.KeepVersion(ctx, acc, "a.txt", 1, true) },
+	} {
+		if err := do(); !errors.Is(err, ErrRestricted) {
+			t.Errorf("%s while restricted: want ErrRestricted, got %v", name, err)
+		}
+	}
+	if err := c.Delete(ctx, acc, "a.txt", false); err != nil {
+		t.Errorf("Delete while restricted: want it allowed, got %v", err)
+	}
+
+	// The standing is remembered until it is checked anew.
+	if err := db.SetRenterStatus(r.ID, stores.RenterActive); err != nil {
+		t.Fatalf("SetRenterStatus: %v", err)
+	}
+	if _, err := c.StartUpload(ctx, acc, "b.txt"); !errors.Is(err, ErrRestricted) {
+		t.Fatalf("StartUpload before the check expired: want ErrRestricted, got %v", err)
+	}
+	ic.restriction.forget()
+	uploadBuffered(t, ctx, c, acc, "b.txt", data)
+	mustReadEquals(t, ctx, c, acc, "b.txt", data)
 }

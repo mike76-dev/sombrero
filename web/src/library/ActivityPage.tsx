@@ -83,7 +83,7 @@ export function ActivityPage({ share, onExpired }: { share: string; onExpired: (
                   <li key={e.id} className="activity-item">
                     <span className="activity-time muted">{clockFormat.format(new Date(e.at))}</span>
                     <span className="activity-text">
-                      <strong>{e.username || 'Somebody'}</strong> <Sentence share={share} entry={e} />
+                      <strong>{e.action === 'renter' ? 'Your subscription' : e.username || 'Somebody'}</strong> <Sentence share={share} entry={e} />
                     </span>
                   </li>
                 ))}
@@ -133,6 +133,25 @@ function Within({ share, path }: { share: string; path: string }) {
   )
 }
 
+// subscriptionStatus says in words where the workgroup's renter stands, with
+// what it means for the members.
+function subscriptionStatus(status: string): string {
+  switch (status) {
+    case 'active':
+      return 'active again'
+    case 'past_due':
+      return 'past due: an invoice is unpaid, and the workgroup keeps full access for now'
+    case 'restricted':
+      return 'restricted: files can be read and downloaded, but no new data is stored until the invoice is paid'
+    case 'suspended':
+      return 'suspended: logins are refused until the invoice is paid'
+    case 'closed':
+      return 'closed'
+    default:
+      return status.replace('_', ' ')
+  }
+}
+
 // Sentence says what the entry records.
 function Sentence({ share, entry: e }: { share: string; entry: ActivityEntry }): ReactNode {
   const size = e.size ? <span className="muted"> ({formatBytes(e.size)})</span> : null
@@ -151,12 +170,22 @@ function Sentence({ share, entry: e }: { share: string; entry: ActivityEntry }):
           {size}
         </>
       )
+    case 'parked':
+      return (
+        <>
+          could not store <Place share={share} path={e.path} />
+          {size}; the file is kept until there is room for it
+        </>
+      )
     case 'delete':
       return (
         <>
           deleted <Place share={share} path={e.path} />
         </>
       )
+    case 'renter':
+      return <>is now {subscriptionStatus(e.path.replace(/^\//, ''))}</>
+
     case 'restore':
       return (
         <>

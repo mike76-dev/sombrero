@@ -178,6 +178,7 @@ func testConnection(now time.Time) Connection {
 		Workgroup: Workgroup{
 			UUID:       [16]byte{1, 2, 3},
 			Name:       "home",
+			Renter:     "acme",
 			PublicDirs: []PublicDir{{Path: "Public", ReadOnly: true}, {Path: "Shared", CaseSensitive: true}},
 		},
 		Accounts: []Account{

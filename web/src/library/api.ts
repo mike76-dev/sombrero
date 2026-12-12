@@ -36,6 +36,16 @@ export interface ShareInfo {
   type: string
   remark?: string
   rights: Rights
+  storage?: ShareStorage
+}
+
+// ShareStorage is what the workgroup holds on an indexd share, in bytes: pinned data, how
+// much of it is kept versions and deleted files, what waits in the buffer, and the room left.
+export interface ShareStorage {
+  used: number
+  versions: number
+  buffered: number
+  remaining: number
 }
 
 export interface Entry {
@@ -45,6 +55,7 @@ export interface Entry {
   size: number
   createdAt: string
   modifiedAt: string
+  parked?: boolean
 }
 
 export interface Listing {
@@ -181,7 +192,7 @@ export interface ActivityEntry {
   id: number
   at: string
   username: string
-  action: 'upload' | 'update' | 'delete' | 'rename' | 'mkdir' | 'rmdir' | 'restore'
+  action: 'upload' | 'update' | 'delete' | 'rename' | 'mkdir' | 'rmdir' | 'restore' | 'parked' | 'renter'
   path: string
   target?: string
   size?: number

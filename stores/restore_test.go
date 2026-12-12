@@ -6,6 +6,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/mike76-dev/sombrero/transfer"
 	"go.sia.tech/core/types"
@@ -147,7 +148,15 @@ func TestServerCatalog(t *testing.T) {
 
 	fx := plantCatalogFixture(t, db)
 	addShare(t, db, "docs") // a renterd share nobody is connected to
-	lonely := addWorkgroup(t, db, "lonely")
+	addPlan(t, db, "small", 900)
+	renter := addRenter(t, db, "alice@example.com", "acme", "small")
+	if err := db.AddWorkgroup(Workgroup{UUID: uuid.New(), Name: "lonely", Renter: renter.ID}); err != nil {
+		t.Fatalf("AddWorkgroup: %v", err)
+	}
+	lonely, err := db.FindWorkgroupByName("lonely")
+	if err != nil {
+		t.Fatalf("FindWorkgroupByName: %v", err)
+	}
 	if err := db.BanHost("192.168.1.100", "too many bad passwords"); err != nil {
 		t.Fatalf("BanHost: %v", err)
 	}
@@ -171,6 +180,9 @@ func TestServerCatalog(t *testing.T) {
 	}
 	if server.Workgroups[0].Workgroup.Name != fx.wg.Name || len(server.Workgroups[0].Accounts) != 2 || len(server.Workgroups[0].Workgroup.PublicDirs) != 1 {
 		t.Errorf("the first workgroup: got %+v", server.Workgroups[0])
+	}
+	if server.Workgroups[0].Workgroup.Renter != "" || server.Workgroups[1].Workgroup.Renter != "acme" {
+		t.Errorf("want the renter's handle on their workgroup only, got %+v", server.Workgroups)
 	}
 
 	// Everything goes, and the catalog brings it back, except the connection,
@@ -209,6 +221,9 @@ func TestServerCatalog(t *testing.T) {
 	}
 	if banned, _, err := db.IsBanned("192.168.1.100"); err != nil || !banned {
 		t.Errorf("the ban: %v %v", banned, err)
+	}
+	if back, err := db.FindWorkgroupByName("lonely"); err != nil || back.Renter != renter.ID {
+		t.Errorf("want the renter's workgroup linked back to them, got %+v, %v", back, err)
 	}
 	if connected, _, err := db.IsConnected(wg, fx.share); err != nil || connected {
 		t.Error("a catalog of the server made a connection")

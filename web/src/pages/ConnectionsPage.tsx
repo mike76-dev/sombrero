@@ -16,12 +16,16 @@ import {
   useApiData,
 } from '../components/common'
 import { ConnectStatusView, ShareKeyField, useConnectAttempt } from '../components/connect'
+import { RenterNote, useRenterHandles } from '../components/renters'
 import { ShareSelect, WorkgroupSelect } from '../components/selects'
+import { Workgroup } from '../api/types'
 
 export function ConnectionsPage() {
   const { run, busy, error, message } = useApiAction()
   const { data: shares } = useApiData(() => listShares())
   const [workgroup, setWorkgroup] = useState('')
+  const [selected, setSelected] = useState<Workgroup | undefined>(undefined)
+  const handleOf = useRenterHandles()
   const [share, setShare] = useState('')
   const [appKey, setAppKey] = useState('')
   const [preKey, setPreKey] = useState('')
@@ -67,7 +71,7 @@ export function ConnectionsPage() {
         </p>
         <div className="grid">
           <Field label="Workgroup">
-            <WorkgroupSelect value={workgroup} onChange={setWorkgroup} />
+            <WorkgroupSelect value={workgroup} onChange={setWorkgroup} onSelect={setSelected} />
           </Field>
           <Field label="Share">
             <ShareSelect value={share} onChange={setShare} />
@@ -92,6 +96,7 @@ export function ConnectionsPage() {
           </Field>
           <ShareKeyField holders={holders} value={sharing} onChange={setKeyFrom} />
         </div>
+        <RenterNote workgroup={selected} handle={handleOf(selected?.renter)} what="connections" />
         <div className="row">
           <button
             className="btn"

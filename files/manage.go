@@ -101,6 +101,8 @@ func (h *Handler) folderHandler(w http.ResponseWriter, req *http.Request, ps htt
 			writeError(w, "already exists", http.StatusConflict)
 		case errors.Is(err, stores.ErrNotFound):
 			writeError(w, "not found", http.StatusNotFound)
+		case refusedStore(err) != nil:
+			writeError(w, refusedStore(err).message, refusedStore(err).code)
 		default:
 			log.Printf("file API: failed to make folder %s on %s: %v", p, share.Name, err)
 			writeError(w, "internal error", http.StatusInternalServerError)
@@ -311,6 +313,8 @@ func (h *Handler) renameHandler(w http.ResponseWriter, req *http.Request, ps htt
 			writeError(w, "not found", http.StatusNotFound)
 		case errors.Is(err, stores.ErrDirectoryExists):
 			writeError(w, "destination already exists", http.StatusConflict)
+		case refusedStore(err) != nil:
+			writeError(w, refusedStore(err).message, refusedStore(err).code)
 		default:
 			log.Printf("file API: failed to move %s to %s on %s: %v", from, to, share.Name, err)
 			writeError(w, "internal error", http.StatusInternalServerError)

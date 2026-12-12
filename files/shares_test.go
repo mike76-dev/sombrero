@@ -39,13 +39,15 @@ type mockClient struct {
 	reads      [][2]uint64
 
 	// The upload hooks and what the client saw of one.
-	startErr  error
-	writeErr  error
-	finishErr error
-	started   []string
-	written   []sentPart
-	finished  []api.MultipartCompletedPart
-	aborted   []string
+	storage    func() (client.StorageInfo, error)
+	restricted bool
+	startErr   error
+	writeErr   error
+	finishErr  error
+	started    []string
+	written    []sentPart
+	finished   []api.MultipartCompletedPart
+	aborted    []string
 
 	// The housekeeping hooks and what the client was asked to do.
 	mkdirErr  error
@@ -231,6 +233,18 @@ func (m *mockClient) PathAccess(_ context.Context, _ stores.Account, p string) (
 		return m.pathAccess(p)
 	}
 	return stores.PathAccess{Write: true, Delete: true}, nil
+}
+
+// Storage answers through the hook; without one, like a backend that cannot say.
+func (m *mockClient) Storage(context.Context) (client.StorageInfo, error) {
+	if m.storage == nil {
+		return client.StorageInfo{}, errors.New("storage unknown")
+	}
+	return m.storage()
+}
+
+func (m *mockClient) Restricted(context.Context) (bool, error) {
+	return m.restricted, nil
 }
 
 func (m *mockClient) StartUpload(_ context.Context, _ stores.Account, p string) (string, error) {

@@ -68,6 +68,21 @@ export function useApiData<T>(fetcher: () => Promise<T>, deps: unknown[] = []) {
   return { data, error, busy, reload }
 }
 
+// Reloads when the tab comes back into view, so a change made elsewhere shows up.
+export function useReloadOnFocus(reload: () => void) {
+  useEffect(() => {
+    const refresh = () => {
+      if (document.visibilityState === 'visible') reload()
+    }
+    document.addEventListener('visibilitychange', refresh)
+    window.addEventListener('focus', refresh)
+    return () => {
+      document.removeEventListener('visibilitychange', refresh)
+      window.removeEventListener('focus', refresh)
+    }
+  }, [reload])
+}
+
 // Wraps an async API action with loading/error/success state.
 export function useApiAction() {
   const [busy, setBusy] = useState(false)

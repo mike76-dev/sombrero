@@ -1,4 +1,4 @@
-import { request } from './client'
+import { request, requestBlob } from './client'
 import type {
   Account,
   AccessRights,
@@ -16,10 +16,17 @@ import type {
   ImportSortResponse,
   ImportStatusResponse,
   ImportSummary,
+  Invoice,
   IsBannedResponse,
   OrphansResponse,
+  Plan,
   ProbeResponse,
   PublicDir,
+  Renter,
+  RenterDetail,
+  RenterRequest,
+  RenterStatus,
+  RenterSummary,
   ServerSettings,
   ServerStats,
   RecoverRequest,
@@ -176,6 +183,55 @@ export const updateWorkgroup = (id: string, publicDirs: PublicDir[]) =>
 
 export const removeWorkgroup = (id: string) =>
   request(`/workgroup/${encodeURIComponent(id)}`, { method: 'DELETE' })
+
+// Plans and renters (hosted service only)
+
+export const listPlans = () => request<Plan[]>('/plans')
+
+export const savePlan = (plan: Plan) =>
+  request<Plan>(`/plan/${encodeURIComponent(plan.key)}`, { method: 'PUT', body: plan })
+
+export const listRenters = () => request<RenterSummary[]>('/renters')
+
+export const createRenter = (body: RenterRequest) =>
+  request<Renter>('/renter', { method: 'POST', body })
+
+export const getRenter = (id: number) => request<RenterDetail>(`/renter/${id}`)
+
+export const updateRenter = (id: number, body: RenterRequest) =>
+  request<Renter>(`/renter/${id}`, { method: 'PUT', body })
+
+export const setRenterStatus = (id: number, status: RenterStatus) =>
+  request(`/renter/${id}/status`, { method: 'PUT', body: { status } })
+
+export const createRenterWorkgroup = (id: number, suffix: string, username: string, password: string) =>
+  request<WorkgroupResponse>(`/renter/${id}/workgroup`, {
+    method: 'POST',
+    body: { suffix, username, password },
+  })
+
+export const addRenterMember = (id: number, workgroup: string, username: string, password: string) =>
+  request(`/renter/${id}/member`, { method: 'POST', body: { workgroup, username, password } })
+
+// Invoices (hosted service only)
+
+export const issueInvoice = (renter: number) =>
+  request<Invoice>(`/renter/${renter}/invoice`, { method: 'POST' })
+
+// The amount is in the smallest unit of the currency, negative to take credit away.
+export const adjustCredit = (renter: number, amount: number) =>
+  request<Renter>(`/renter/${renter}/credit`, { method: 'PUT', body: { amount } })
+
+export const markInvoicePaid = (id: number, reference: string) =>
+  request<Invoice>(`/invoice/${id}/paid`, { method: 'PUT', body: { reference } })
+
+export const voidInvoice = (id: number) => request(`/invoice/${id}/void`, { method: 'PUT' })
+
+export const invoicePDF = (id: number) => requestBlob(`/invoice/${id}/pdf`)
+
+// The invoices or the ledger of a month, given as YYYY-MM, as CSV.
+export const exportBilling = (month: string, kind: 'invoices' | 'ledger') =>
+  requestBlob('/billing/export', { month, kind })
 
 // Stats
 

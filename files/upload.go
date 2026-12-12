@@ -66,6 +66,14 @@ func (h *Handler) uploadHandler(w http.ResponseWriter, req *http.Request, ps htt
 		writeError(w, "not a file", http.StatusBadRequest)
 		return
 	}
+	if insufficientStorage(ctx, c, req.ContentLength) {
+		writeError(w, "insufficient storage: the file is larger than the space left on the share", http.StatusInsufficientStorage)
+		return
+	}
+	if restricted(ctx, c) {
+		writeError(w, writesRestricted.message, writesRestricted.code)
+		return
+	}
 
 	size, failure := h.storeBody(ctx, c, s.account, share.Name, key, partSize, req.Body)
 	if failure != nil {
@@ -86,6 +94,53 @@ type failure struct {
 	message string
 }
 
+// backlogFull is the answer to a write the buffer cap held back for too long.
+var backlogFull = &failure{http.StatusInsufficientStorage, "too much data is waiting to be uploaded; try again later"}
+
+// writesRestricted is the answer to a write of a renter held to reading.
+var writesRestricted = &failure{http.StatusInsufficientStorage, "insufficient storage: the subscription is restricted to reading until its open invoice is settled"}
+
+// quotaFull is the answer to a write once the account's quota is used up.
+var quotaFull = &failure{http.StatusInsufficientStorage, "insufficient storage: the storage quota is used up"}
+
+// refusedStore is the failure a write the backend refused is answered with,
+// or nil for a failure of any other kind.
+func refusedStore(err error) *failure {
+	switch {
+	case errors.Is(err, client.ErrBacklogFull):
+		return backlogFull
+	case errors.Is(err, client.ErrRestricted):
+		return writesRestricted
+	case errors.Is(err, client.ErrQuotaFull):
+		return quotaFull
+	}
+	return nil
+}
+
+// insufficientStorage reports whether a body of the declared length, where it
+// is declared, exceeds the room the account's quota on an indexd share has left.
+func insufficientStorage(ctx context.Context, c client.Client, length int64) bool {
+	if length <= 0 {
+		return false
+	}
+	st, err := c.Storage(ctx)
+	if err != nil || st.Type != "indexd" {
+		return false
+	}
+	return uint64(length) > st.RemainingStorage
+}
+
+// restricted reports whether the client refuses writes for its renter; a client
+// that cannot say is written to.
+func restricted(ctx context.Context, c client.Client) bool {
+	r, ok := c.(client.Restricter)
+	if !ok {
+		return false
+	}
+	restricted, err := r.Restricted(ctx)
+	return err == nil && restricted
+}
+
 // storeBody stores the body as the file at the key, over whatever was there,
 // a part at a time, and returns the size stored. Nothing empty can be stored,
 // so the first part is read before the upload is started, and an empty body
@@ -103,6 +158,8 @@ func (h *Handler) storeBody(ctx context.Context, c client.Client, acc stores.Acc
 	id, err := c.StartUpload(ctx, acc, key)
 	if errors.Is(err, stores.ErrNotFound) {
 		return 0, &failure{http.StatusConflict, "the file is being written by somebody else"}
+	} else if f := refusedStore(err); f != nil {
+		return 0, f
 	} else if err != nil {
 		log.Printf("file API: failed to start the upload of %s on %s: %v", key, share, err)
 		return 0, &failure{http.StatusInternalServerError, "internal error"}
@@ -117,6 +174,9 @@ func (h *Handler) storeBody(ctx context.Context, c client.Client, acc stores.Acc
 		if err != nil {
 			log.Printf("file API: failed to store part %d of %s on %s: %v", number, key, share, err)
 			h.abortUpload(ctx, c, key, id)
+			if f := refusedStore(err); f != nil {
+				return 0, f
+			}
 			return 0, &failure{http.StatusInternalServerError, "failed to store the file"}
 		}
 		parts = append(parts, api.MultipartCompletedPart{PartNumber: number, ETag: eTag})

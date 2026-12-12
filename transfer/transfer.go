@@ -111,10 +111,12 @@ type Share struct {
 	SkipBackup     bool
 }
 
-// Workgroup is a workgroup by its identity, with the folders it shares.
+// Workgroup is a workgroup by its identity, with the folders it shares, and the
+// handle of the renter it belongs to on a hosted service, or none.
 type Workgroup struct {
 	UUID       [16]byte
 	Name       string
+	Renter     string
 	PublicDirs []PublicDir
 }
 

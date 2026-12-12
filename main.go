@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -19,6 +20,8 @@ import (
 	"github.com/mike76-dev/sombrero/api"
 	"github.com/mike76-dev/sombrero/client"
 	"github.com/mike76-dev/sombrero/files"
+	"github.com/mike76-dev/sombrero/portal"
+	"github.com/mike76-dev/sombrero/service"
 	"github.com/mike76-dev/sombrero/stores"
 	"github.com/mike76-dev/sombrero/web"
 	sdk "go.sia.tech/siastorage"
@@ -36,7 +39,7 @@ var printVersion = flag.Bool("version", false, "print the version and exit")
 // the root, the administration under /admin: it holds nothing secret, and
 // asking for the password itself beats leaving it to the browser's basic
 // auth prompt.
-func newHTTPHandler(ctx context.Context, a, files, dav, health http.Handler, password string, debug bool) http.Handler {
+func newHTTPHandler(ctx context.Context, a, files, dav, renter, health http.Handler, password string, debug bool) http.Handler {
 	inner := a
 
 	// The profiles go behind the password with the rest of the API, and only in the debug mode:
@@ -77,6 +80,16 @@ func newHTTPHandler(ctx context.Context, a, files, dav, health http.Handler, pas
 		mux.Handle("/dav/", measured)
 	} else {
 		mux.HandleFunc("/dav/", notEnabled)
+	}
+	// The renter area's API, where the server runs the hosted service.
+	if renter != nil {
+		mux.Handle("/renter/api/", http.StripPrefix("/renter/api", api.Ratelimit(ctx)(api.Measure("renter")(renter))))
+	} else {
+		mux.HandleFunc("/renter/api/", func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json; charset=utf-8")
+			w.WriteHeader(http.StatusNotFound)
+			json.NewEncoder(w).Encode("the hosted service is not enabled")
+		})
 	}
 	mux.Handle("/", api.Measure("web")(web.Handler()))
 	return mux
@@ -126,6 +139,12 @@ func expire(ctx context.Context, db *stores.Database, s *server, versionAge, act
 		}
 		if _, err := db.ExpireLinks(); err != nil {
 			log.Printf("failed to expire the links: %v", err)
+		}
+		if _, err := db.DropUnverifiedRenters(); err != nil {
+			log.Printf("failed to drop the unverified renters: %v", err)
+		}
+		if _, err := db.ExpireRenterTokens(); err != nil {
+			log.Printf("failed to expire the renter tokens: %v", err)
 		}
 
 		select {
@@ -258,6 +277,31 @@ func main() {
 	}
 	defer lAPI.Close()
 	a := api.NewAPI(ctx, db, server, cfg, version)
+	var renterArea http.Handler
+	// The config refuses the service in the Lite mode, so the store is the database here.
+	if pg, ok := db.(*stores.Database); ok && cfg.Service.Enabled {
+		meta := api.AppMetadata(cfg.Indexd)
+		admin := service.NewIndexd(cfg.Service.IndexdAdmin.Address, cfg.Service.IndexdAdmin.Password)
+		connector := &service.SDKConnector{Meta: meta, Seed: cfg.Indexd.SeedPhrase}
+		svc := service.New(pg, admin, connector, server, cfg.Service, meta.AppID)
+		a.SetService(svc)
+		renterArea = portal.New(svc, cfg.Service)
+		go svc.Run(ctx)
+		log.Printf("Service: renters are connected to the share %q and billed in %s", cfg.Service.Share, cfg.Service.Billing.Currency)
+		if cfg.Service.Wallet.Enabled() {
+			go svc.Watch(ctx)
+			log.Printf("Service: Siacoin payments are received through walletd at %s", cfg.Service.Wallet.Address)
+		}
+		if cfg.Service.Stripe.Enabled() {
+			log.Printf("Service: online payments go through Stripe; the webhook endpoint is %s/renter/api/stripe/webhook", strings.TrimSuffix(cfg.Service.PublicURL, "/"))
+		}
+		switch {
+		case cfg.Service.Mail.Host == "":
+			log.Println("Service: no mail server is configured, so the mails go to the log")
+		case cfg.Service.Signup:
+			log.Printf("Service: the signup is open at %s/renter/signup", strings.TrimSuffix(cfg.Service.PublicURL, "/"))
+		}
+	}
 	var fileAPI, dav http.Handler
 	if cfg.Files.Enabled {
 		fh := files.New(db, server)
@@ -273,7 +317,7 @@ func main() {
 	} else if cfg.Editor.Collabora != "" {
 		log.Println("The editor is configured, but the file API it works through is not enabled")
 	}
-	apiSrv := &http.Server{Handler: newHTTPHandler(ctx, a, fileAPI, dav, a.Health(), cfg.API.Password, cfg.Debug)}
+	apiSrv := &http.Server{Handler: newHTTPHandler(ctx, a, fileAPI, dav, renterArea, a.Health(), cfg.API.Password, cfg.Debug)}
 	go apiSrv.Serve(lAPI)
 	log.Printf("API and web UI: listening at http://%s, administration at http://%s/admin ...\n", lAPI.Addr(), lAPI.Addr())
 	if cfg.Files.Enabled {

@@ -31,7 +31,8 @@ func (db *Database) SearchObjects(acc Account, shareName, text string) (objects 
 				0::bigint AS size,
 				d.created_at,
 				d.modified_at,
-				TRUE AS is_dir
+				TRUE AS is_dir,
+				FALSE AS parked
 			FROM directories d
 			CROSS JOIN caller c
 			WHERE d.share_name = $1
@@ -54,7 +55,8 @@ func (db *Database) SearchObjects(acc Account, shareName, text string) (objects 
 				o.size,
 				o.created_at,
 				o.modified_at,
-				FALSE AS is_dir
+				FALSE AS is_dir,
+				` + parkedObject + `
 			FROM objects o
 			JOIN accounts owner ON owner.id = o.account
 			LEFT JOIN directories od
@@ -85,7 +87,7 @@ func (db *Database) SearchObjects(acc Account, shareName, text string) (objects 
 		defer rows.Close()
 		for rows.Next() {
 			var obj ObjectMeta
-			if err := rows.Scan(&obj.Path, &obj.Size, &obj.CreatedAt, &obj.ModifiedAt, &obj.IsDir); err != nil {
+			if err := rows.Scan(&obj.Path, &obj.Size, &obj.CreatedAt, &obj.ModifiedAt, &obj.IsDir, &obj.Parked); err != nil {
 				return fmt.Errorf("failed to scan object: %w", err)
 			}
 			objects = append(objects, obj)
